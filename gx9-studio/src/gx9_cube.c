@@ -13,7 +13,6 @@ typedef unsigned long long u64;
 /* Shared scratch pointer (supplied by gx9_ldr.c -> g_band_buf) saves 53.75 KiB of BSS!
  * Under GX9_HOST_TEST, falls back to a local static array automatically. */
 static u32 *g_cube_work_ptr;
-static u8   g_cube_tmp_table[GX9_CUBE_TABLE_BYTES];
 #ifdef GX9_HOST_TEST
 static u32  g_cube_work_host[GX9_CUBE_WORK_SIZE / 4u];
 #endif
@@ -338,10 +337,10 @@ void gx9_cube_pack_hw(u32 *nodes_729, const u8 *table_2187)
     }
 }
 
-int gx9_cube_load_hw(const char *path, u32 *nodes_729, int clip, char *title_out32)
+int gx9_cube_load_hw(const char *path, u8 *table_2187, u32 *nodes_729, int clip, char *title_out32)
 {
-    int rc = gx9_cube_convert(path, g_cube_tmp_table, clip, title_out32);
+    int rc = gx9_cube_convert(path, table_2187, clip, title_out32);
     if (rc != GX9_CUBE_OK) return rc;
-    gx9_cube_pack_hw(nodes_729, g_cube_tmp_table);
+    gx9_cube_pack_hw(nodes_729, table_2187);
     return GX9_CUBE_OK;
 }

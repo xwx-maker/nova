@@ -7,18 +7,30 @@
 
 #include "../src/gx9_isp.h"
 #include "../src/gx9_cube.h"
+#include "../src/gx9_s5l.h"
 #include "../src/gx9_grain.h"
 #include "../src/gx9_grade.h"
 #include "../src/gx9_post.h"
 #include "../src/gx9_hud.h"
 
-void *fw_fopen(const char *path, const char *mode) { return fopen(path, mode); }
+void *fw_fopen(const char *path, const char *mode)
+{
+    char m[8]; int i = 0, has_b = 0;
+    if (mode) {
+        for (; mode[i] && i < 6; i++) { m[i] = mode[i]; if (mode[i] == 'b') has_b = 1; }
+    }
+    if (!has_b) m[i++] = 'b';
+    m[i] = '\0';
+    return fopen(path, m);
+}
 int   fw_fclose(void *fp) { return fclose((FILE *)fp); }
 u32   fw_fread(void *buf, u32 len, void *fp) { return (u32)fread(buf, 1, len, (FILE *)fp); }
 int   fw_fsize(void *fp) { long cur = ftell((FILE *)fp); fseek((FILE *)fp, 0, SEEK_END); long sz = ftell((FILE *)fp); fseek((FILE *)fp, cur, SEEK_SET); return (int)sz; }
+int   fw_fseek(void *fp, int off, int origin) { return fseek((FILE *)fp, off, origin == 1 ? SEEK_SET : (origin == 4 ? SEEK_END : SEEK_CUR)); }
 
 #include "../src/gx9_isp.c"
 #include "../src/gx9_cube.c"
+#include "../src/gx9_s5l.c"
 #include "../src/gx9_grain.c"
 #include "../src/gx9_grade.c"
 #include "../src/gx9_post.c"
@@ -117,9 +129,95 @@ static void test_cube_file(void)
     assert(strcmp(peek_t, "CineTeal 2383") == 0);
 
     u32 nodes[729]; char title[32] = {0};
-    assert(gx9_cube_load_hw(p, nodes, 0, title) == GX9_CUBE_OK);
+    static u8 cube_tmp[GX9_CUBE_TABLE_BYTES];
+    assert(gx9_cube_load_hw(p, cube_tmp, nodes, 0, title) == GX9_CUBE_OK);
     assert(strcmp(title, "CineTeal 2383") == 0 && nodes[0] == 0u);
     printf("  [PASS] gx9_cube: fast TITLE peek + zero-FPU streaming .cube parser verified\n");
+}
+
+/* ---- S5L1 17^3/33^3 -> GX9 9^3 (ported from the old navv route) ---- */
+static u32 test_crc32(const u8 *p, u32 n)
+{
+    u32 c = 0xFFFFFFFFu;
+    for (u32 i = 0; i < n; i++) {
+        c ^= p[i];
+        for (u32 k = 0; k < 8u; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+static void test_put32(u8 *p, u32 v)
+{
+    p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24);
+}
+static void test_make_s5l(const char *path, int n, int bad_magic, int bad_crc)
+{
+    static u8 buf[147000];
+    u32 nodes = (u32)n * (u32)n * (u32)n;
+    u32 body = 2944u + nodes * 4u, total = 64u + body;
+    memset(buf, 0, total);
+    test_put32(buf + 0, bad_magic ? 0x314C3554u : 0x314C3553u);
+    test_put32(buf + 4, 1u);
+    test_put32(buf + 8, 1u | (n == 17 ? 2u : 4u));
+    memcpy(buf + 0x10, "TEST LUT", 8);
+    buf[0x40] = 0xEF; buf[0x41] = 0xBE; buf[0x42] = 1; buf[0x43] = 0;
+    u8 *tab = buf + 64u + 2944u;
+    u32 i = 0u, step = (n == 17) ? 16u : 8u;
+    for (u32 cr = 0u; cr < (u32)n; cr++) {
+        u32 cv = cr * step; if (cv > 255u) cv = 255u;
+        for (u32 cb = 0u; cb < (u32)n; cb++) {
+            u32 bv = cb * step; if (bv > 255u) bv = 255u;
+            for (u32 y = 0u; y < (u32)n; y++) {
+                u32 yv = y * step; if (yv > 255u) yv = 255u;
+                test_put32(tab + i * 4u, yv | (bv << 8) | (cv << 16));
+                i++;
+            }
+        }
+    }
+    test_put32(buf + 12, bad_crc ? 0u : test_crc32(buf + 64, body));
+    FILE *f = fopen(path, "wb"); assert(f != NULL);
+    assert(fwrite(buf, 1, total, f) == total);
+    fclose(f);
+}
+static int test_s5l_expected_q(int k)
+{
+    int v = k * 32; if (v > 255) v = 255;
+    int q = (v + 2) >> 2;
+    return q > 63 ? 63 : q;
+}
+static void test_s5l_file(void)
+{
+    const char *p = "/tmp/test_v8_id.s5l";
+    static u8 out[GX9_S5L_TABLE];
+    static u8 scratch[GX9_S5L_SCRATCH];
+    char title[24];
+
+    test_make_s5l(p, 17, 0, 0);
+    assert(gx9_s5l_title(p, title, sizeof title) == 1 && strcmp(title, "TEST LUT") == 0);
+    assert(gx9_s5l_to_9x9x9(p, out, scratch) == GX9_S5L_OK);
+    for (int iy = 0; iy < 9; iy++)
+        for (int ib = 0; ib < 9; ib++)
+            for (int ir = 0; ir < 9; ir++) {
+                int i = (iy * 9 + ib) * 9 + ir;
+                assert(out[i * 3 + 0] == test_s5l_expected_q(iy));
+                assert(out[i * 3 + 1] == test_s5l_expected_q(ib));
+                assert(out[i * 3 + 2] == test_s5l_expected_q(ir));
+            }
+    test_make_s5l(p, 33, 0, 0);
+    assert(gx9_s5l_to_9x9x9(p, out, scratch) == GX9_S5L_OK);
+    assert(out[0] == 0 && out[3 * ((8 * 9 + 8) * 9 + 8) + 2] == 63);
+    test_make_s5l(p, 17, 1, 0);
+    assert(gx9_s5l_title(p, title, sizeof title) == 0);
+    assert(gx9_s5l_to_9x9x9(p, out, scratch) == GX9_S5L_E_MAGIC);
+    test_make_s5l(p, 17, 0, 1);
+    assert(gx9_s5l_to_9x9x9(p, out, scratch) == GX9_S5L_E_CRC);
+    test_make_s5l(p, 17, 0, 0);
+    {
+        FILE *f = fopen(p, "wb"); assert(f != NULL);
+        assert(fwrite("S5L1", 1, 4, f) == 4);
+        fclose(f);
+    }
+    assert(gx9_s5l_to_9x9x9(p, out, scratch) == GX9_S5L_E_READ);
+    printf("  [PASS] gx9_s5l: 17^3/33^3 S5L -> 9^3 subset, title, bad magic/CRC/short read refused\n");
 }
 
 static int rgb_l1(u32 a, u32 b)
@@ -461,6 +559,7 @@ int main(int argc, char **argv)
     printf("Running NOVAX9-Port v12.0 host verification suite...\n");
     test_isp();
     test_cube_file();
+    test_s5l_file();
     if (argc > 1) test_novaluts(argv[1]);
     test_grade_and_vscope();
     test_grain_and_post();

@@ -33,5 +33,6 @@ int gx9_cube_convert(const char *path, u8 *table_2187, int clip, char *title_out
 /* Pack 729x3 YCbCr 6-bit table into GX9 Venus Engine 8-sublattice hardware u32 nodes[729]. */
 void gx9_cube_pack_hw(u32 *nodes_729, const u8 *table_2187);
 
-/* Convenience: stream .cube from SD -> pack directly into hardware nodes[729]. */
-int gx9_cube_load_hw(const char *path, u32 *nodes_729, int clip, char *title_out32);
+/* Convenience: stream .cube from SD -> pack directly into hardware nodes[729].
+ * table_2187 is caller scratch (2187 B); gx9_ldr.c shares g_nlut_raw_buf to save 2.1 KiB BSS. */
+int gx9_cube_load_hw(const char *path, u8 *table_2187, u32 *nodes_729, int clip, char *title_out32);

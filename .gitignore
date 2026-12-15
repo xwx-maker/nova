@@ -1,4 +1,5 @@
 # build outputs
+gx9-studio/out/
 developer/out/
 developer/host/sim
 developer/test/**/*.bin
