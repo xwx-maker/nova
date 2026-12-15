@@ -2,7 +2,12 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+PY="${PY:-python3}"
+if ! command -v "$PY" >/dev/null 2>&1; then PY=python; fi
 TC_BIN="$(echo "$ROOT"/toolchain/arm-gnu-toolchain-*/bin)"
+if [ ! -x "$TC_BIN/arm-none-eabi-gcc" ]; then
+    TC_BIN="$(dirname "$(command -v arm-none-eabi-gcc)")"
+fi
 CC="$TC_BIN/arm-none-eabi-gcc"
 OBJCOPY="$TC_BIN/arm-none-eabi-objcopy"
 OBJDUMP="$TC_BIN/arm-none-eabi-objdump"
@@ -20,6 +25,7 @@ echo "[1/3] Compiling NOVAX9-Port v11.0 Custom 3:2 HUD + Zero-Flicker + Equal-3S
 "$CC" $CFLAGS_HOT -c "$ROOT/src/gx9_grain.c" -o "$ROOT/out/gx9_grain.o"
 "$CC" $CFLAGS_HOT -c "$ROOT/src/gx9_post.c"  -o "$ROOT/out/gx9_post.o"
 "$CC" $CFLAGS_HOT -c "$ROOT/src/gx9_hud.c"   -o "$ROOT/out/gx9_hud.o"
+"$CC" $CFLAGS_SZ -c "$ROOT/src/gx9_float.c" -o "$ROOT/out/gx9_float.o"
 "$CC" $CFLAGS_SZ $LDFLAGS \
     "$ROOT/src/novax9_entry.S" \
     "$ROOT/src/gx9_tramp.S" \
@@ -29,6 +35,7 @@ echo "[1/3] Compiling NOVAX9-Port v11.0 Custom 3:2 HUD + Zero-Flicker + Equal-3S
     "$ROOT/src/gx9_grade.c" \
     "$ROOT/src/gx9_ui.c" \
     "$ROOT/out/gx9_hud.o" \
+    "$ROOT/out/gx9_float.o" \
     "$ROOT/out/gx9_grain.o" \
     "$ROOT/out/gx9_post.o" \
     -lgcc \
@@ -41,4 +48,4 @@ echo "[2/3] Generating flat binary out/GX9LDR.BIN..."
 "$OBJDUMP" -d "$ROOT/out/GX9LDR.elf" > "$ROOT/out/GX9LDR.dis"
 
 echo "[3/3] Running strict GXLD header / memory / zero-FPU safety verification..."
-python3 "$ROOT/tools/verify_gxld.py" "$ROOT/out/GX9LDR.BIN" "$ROOT/out/GX9LDR.sym" "$ROOT/out/GX9LDR.dis"
+"$PY" "$ROOT/tools/verify_gxld.py" "$ROOT/out/GX9LDR.BIN" "$ROOT/out/GX9LDR.sym" "$ROOT/out/GX9LDR.dis"

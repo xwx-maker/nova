@@ -20,6 +20,7 @@
 #include "gx9_grade.h"
 #include "gx9_post.h"
 #include "gx9_ui.h"
+#include "gx9_float.h"
 
 #define FS_QUIET_MS     3000u
 #define CARD_SETTLE_MS  4000u
@@ -40,6 +41,8 @@
 #define EV_DIAL_INC     0x40000000u
 #define EV_DIAL_DEC     0x20000000u
 #define EV_CLOSE_MENU   0x10000000u
+#define EV_OPEN_FLOAT   0x04000000u
+#define EV_CLOSE_FLOAT  0x02000000u
 
 /* Swallow ONLY UI navigation keys when menu is open — NEVER swallow power switch, mode dial, or shutter! */
 #define NAV_SWALLOW_MASK (GX9_K_LEFT | GX9_K_RIGHT | GX9_K_UP | GX9_K_DOWN | \
@@ -178,6 +181,7 @@ typedef struct {
     u32 q_head;
     u32 q_tail;
     u32 q_keys[QN];
+    u32 flt;              /* 1 = LUT floating card active in Live View (appended: keep old offsets!) */
 } gx9_ldr_state_t;
 
 volatile gx9_ldr_state_t g_ldr;
@@ -286,6 +290,18 @@ static u32 replay_scans;
 static u32 wait_release;
 static u32 wait_release_scans;
 static u32 combo_fired;
+static u32 af_hold_scans;
+static u32 af_fired;
+static u32 af_replay_scans;
+static u32 swallow_fn2_until_release;
+
+/* LUT floating card state (updated in task context, drawn from gx9_hud_before). */
+static gx9_float_state_t g_flt_st;
+static volatile u32 g_flt_ready;
+static volatile u32 g_flt_clear_pending;
+static u32 g_flt_hold_kw;
+static u32 g_flt_hold_next;
+static u32 g_flt_remember;
 
 extern volatile u32 g_grain_armed;
 
@@ -490,6 +506,24 @@ int gx9_nova_fs_ok(void)
 }
 
 /* ---- 2. 100 Hz Key/Dial Filter (NEVER blocks Power Switch, Mode Dial, or Shutter!) ---- */
+/* Group D of the 0x54-byte key record (evt+0x44) is the command-key group (written by record_writer
+ * from the command mask): power/shutter/Fn2. Physical Fn2 can appear there as raw-layout 0x80
+ * (upstream K_FN2) or logical KEY_FUNCTION_2 = 0x00100000; both are swallowed only while the card
+ * is open / until released. Clear all four words (mask/press/repeat/release) so the camera Q.MENU
+ * shortcut never sees the exit key. */
+#define FLT_GD_FN2_MASK (GX9_K_FN2 | GX9_K_DELETE)
+static inline u32 flt_gd_held(const u8 *evt)
+{
+    return *(const volatile u32 *)(evt + 0x44u);
+}
+static inline void flt_gd_swallow(u8 *evt)
+{
+    *(volatile u32 *)(evt + 0x44u) &= ~FLT_GD_FN2_MASK;
+    *(volatile u32 *)(evt + 0x48u) &= ~FLT_GD_FN2_MASK;
+    *(volatile u32 *)(evt + 0x4cu) &= ~FLT_GD_FN2_MASK;
+    *(volatile u32 *)(evt + 0x50u) &= ~FLT_GD_FN2_MASK;
+}
+
 void gx9_key_after(u8 *evt)
 {
     if (g_ldr.disabled_session) return;
@@ -512,16 +546,37 @@ void gx9_key_after(u8 *evt)
             g_ldr.open = 0u;
             g_ldr.watchdog_trips++;
         }
+        if (g_ldr.flt) {
+            g_ldr.flt = 0u;
+            g_flt_ready = 0u;
+            g_flt_hold_kw = 0u;
+            g_flt_clear_pending = 1u;
+            g_ldr.watchdog_trips++;
+        }
         wait_release = 0u;
         wait_release_scans = 0u;
         hold_scans = 0u;
         replay_scans = 0u;
         combo_fired = 0u;
+        af_hold_scans = 0u;
+        af_fired = 0u;
+        af_replay_scans = 0u;
         prev_raw = raw;
         if (g_ldr.heartbeat >= (HEARTBEAT_MAX + 20u)) {
             gx9_try_warm_resurrect(1u);
         }
         return;
+    }
+
+    /* After Fn2/DEL/Q.MENU closed the card, keep swallowing the exit key until released. */
+    if (swallow_fn2_until_release) {
+        u32 gd = flt_gd_held(evt);
+        *held_p &= ~GX9_K_FN2;
+        *pres_p &= ~GX9_K_FN2;
+        *rel_p  &= ~GX9_K_FN2;
+        *rep_p  &= ~GX9_K_FN2;
+        flt_gd_swallow(evt);
+        if (!(raw & GX9_K_FN2) && !(gd & FLT_GD_FN2_MASK)) swallow_fn2_until_release = 0u;
     }
 
     if (g_ldr.open) {
@@ -556,6 +611,42 @@ void gx9_key_after(u8 *evt)
         return;
     }
 
+    /* LUT floating card owns the screen: swallow keys/dials, Fn2 exits, half-shutter closes. */
+    if (g_ldr.flt) {
+        const u32 fmask = NAV_SWALLOW_MASK | GX9_K_FN2;
+        if ((raw & GX9_K_SHUTTER_HALF) && !(prev_raw & GX9_K_SHUTTER_HALF)) {
+            q_push(EV_CLOSE_FLOAT);
+            prev_raw = raw;
+            return;
+        }
+        u32 pressed = (raw & ~prev_raw) & fmask;
+        if (pressed) q_push(pressed);
+        /* Command-key group D (evt+0x44): physical Fn2 / Q.MENU shortcut exits here too. */
+        if (flt_gd_held(evt) & FLT_GD_FN2_MASK) q_push(EV_CLOSE_FLOAT);
+        flt_gd_swallow(evt);
+        int d = (int)(*dial_f) + (int)(*dial_r) + (int)(*dial_3);
+        if (d > 0) q_push(EV_DIAL_INC);
+        else if (d < 0) q_push(EV_DIAL_DEC);
+
+        *held_p &= ~fmask;
+        *pres_p &= ~fmask;
+        *rel_p  &= ~fmask;
+        *rep_p  &= ~fmask;
+        *dial_f  = 0;
+        *dial_r  = 0;
+        *dial_3  = 0;
+        replay_scans = 0u;
+        hold_scans   = 0u;
+        combo_fired  = 0u;
+        af_hold_scans = 0u;
+        af_fired = (raw & GX9_K_AF_AE_LOCK) ? 1u : 0u;
+        af_replay_scans = 0u;
+        wait_release = 1u;
+        wait_release_scans = 0u;
+        prev_raw = raw;
+        return;
+    }
+
     if (wait_release) {
         if ((raw & NAV_SWALLOW_MASK) && (++wait_release_scans < 120u)) {
             *held_p &= ~NAV_SWALLOW_MASK;
@@ -576,6 +667,9 @@ void gx9_key_after(u8 *evt)
         hold_scans   = 0u;
         combo_fired  = 0u;
         replay_scans = 0u;
+        af_hold_scans   = 0u;
+        af_fired        = 0u;
+        af_replay_scans = 0u;
         prev_raw     = raw;
         return;
     }
@@ -610,10 +704,45 @@ void gx9_key_after(u8 *evt)
         combo_fired = 0u;
     }
 
+    /* Long-press AF/AE (~0.5s) opens the LUT floating card; short press is replayed to the camera. */
+    if (raw & GX9_K_AF_AE_LOCK) {
+        if (!af_fired) {
+            af_hold_scans++;
+            *held_p &= ~GX9_K_AF_AE_LOCK;
+            *pres_p &= ~GX9_K_AF_AE_LOCK;
+            *rel_p  &= ~GX9_K_AF_AE_LOCK;
+            *rep_p  &= ~GX9_K_AF_AE_LOCK;
+            if (af_hold_scans >= HOLD_SCANS) {
+                af_fired = 1u;
+                af_hold_scans = 0u;
+                g_ldr.flt = 1u;
+                wait_release = 1u;
+                wait_release_scans = 0u;
+                q_push(EV_OPEN_FLOAT);
+            }
+        } else {
+            *held_p &= ~GX9_K_AF_AE_LOCK;
+            *pres_p &= ~GX9_K_AF_AE_LOCK;
+            *rel_p  &= ~GX9_K_AF_AE_LOCK;
+            *rep_p  &= ~GX9_K_AF_AE_LOCK;
+        }
+    } else {
+        if (af_hold_scans && !af_fired) {
+            af_replay_scans = 8u;
+        }
+        af_hold_scans = 0u;
+        af_fired = 0u;
+    }
+
     if (replay_scans) {
         if (replay_scans == 8u) *pres_p |= replay_bits;
         *held_p |= replay_bits;
         replay_scans--;
+    }
+    if (af_replay_scans) {
+        if (af_replay_scans == 8u) *pres_p |= GX9_K_AF_AE_LOCK;
+        *held_p |= GX9_K_AF_AE_LOCK;
+        af_replay_scans--;
     }
     prev_raw = raw;
 }
@@ -1454,6 +1583,20 @@ static u8 gx9_detect_native_fn_drawer_uc(u32 incoming_fb)
     return (hits_panel >= 6u && hits_tab >= 4u) ? 1u : 0u;
 }
 
+static void gx9_float_clear_card_osd(void)
+{
+    lock_scratch();
+    gx9_get_disp_geom(&g_disp_cur);
+    if (g_disp_cur.is_1to1) {
+        u32 sb = g_disp_cur.stride_b ? g_disp_cur.stride_b : GX9_OSD_STRIDE;
+        gx9_osd_clear_stride_cached(GX9_OSD0, sb, GX9_FLT_RECT_X, GX9_FLT_RECT_Y,
+                                    GX9_FLT_RECT_W, GX9_FLT_RECT_H, g_zero_row);
+        gx9_osd_clear_stride_cached(GX9_OSD1, sb, GX9_FLT_RECT_X, GX9_FLT_RECT_Y,
+                                    GX9_FLT_RECT_W, GX9_FLT_RECT_H, g_zero_row);
+    }
+    unlock_scratch();
+}
+
 static void gx9_paint_custom_hud_target_locked(u32 target_fb)
 {
     gx9_get_disp_geom(&g_disp_cur);
@@ -1476,6 +1619,9 @@ static void gx9_paint_custom_hud_target_locked(u32 target_fb)
     int fn_open = (g_hud_st.fn_drawer_open != 0u);
     for (u32 y = 0u; y < UI_SCR_H; y += UI_BAND_H) {
         gx9_hud_render_band(&g_hud_st, y, UI_BAND_H, &g_band_buf[0][0]);
+        if (g_ldr.flt && g_flt_ready) {
+            gx9_float_draw_band(&g_flt_st, &g_band_buf[0][0], y, UI_BAND_H);
+        }
         if (fn_open) {
             /* Native Fn4..Fn8 / right touch drawer expanded: leave x=708..863 100% untouched across ALL 480 rows! */
             const u32 *src = &g_band_buf[0][0];
@@ -1536,6 +1682,21 @@ static void gx9_paint_lv_stock_target_locked(u32 target_fb)
                                                LV_BADGE_W, LV_BADGE_H, 0u, LV_BADGE_H, &g_lv_badge_buf[0][0], LV_BADGE_W);
             if (b1) gx9_osd_blit_scaled_cached(GX9_OSD1, g_disp_cur.stride_b, bx, by, bw, bh,
                                                LV_BADGE_W, LV_BADGE_H, 0u, LV_BADGE_H, &g_lv_badge_buf[0][0], LV_BADGE_W);
+        }
+    }
+
+    /* 4. LUT floating card (1:1 rear LCD only; blit ONLY the card rectangle, never outside). */
+    if (g_ldr.flt && g_flt_ready && g_disp_cur.is_1to1) {
+        u32 fy1 = GX9_FLT_RECT_Y + GX9_FLT_RECT_H;
+        for (u32 y = (GX9_FLT_RECT_Y / UI_BAND_H) * UI_BAND_H; y < fy1; y += UI_BAND_H) {
+            u32 gy0 = (y < GX9_FLT_RECT_Y) ? GX9_FLT_RECT_Y : y;
+            u32 gy1 = (y + UI_BAND_H > fy1) ? fy1 : (y + UI_BAND_H);
+            if (gy0 >= gy1) continue;
+            if (!gx9_float_draw_band(&g_flt_st, &g_band_buf[0][0], y, UI_BAND_H)) continue;
+            u32 sh = gy1 - gy0;
+            const u32 *src = &g_band_buf[gy0 - y][GX9_FLT_RECT_X];
+            if (b0) gx9_osd_blit_cached(GX9_OSD0, GX9_FLT_RECT_X, gy0, GX9_FLT_RECT_W, sh, src, UI_SCR_W);
+            if (b1) gx9_osd_blit_cached(GX9_OSD1, GX9_FLT_RECT_X, gy0, GX9_FLT_RECT_W, sh, src, UI_SCR_W);
         }
     }
 }
@@ -1730,6 +1891,7 @@ void gx9_hud_before(void)
      * Clean native spirit level dark semi-transparent box + live optical vignette + LUT badge on incoming! */
     g_ui_draw_lock = 1u;
     gx9_paint_lv_stock_target_locked(incoming);
+    g_last_hud_swap_tick = sys_ticks();
     g_ui_draw_lock = 0u;
     g_ldr.hud_presents++;
 }
@@ -1879,6 +2041,13 @@ static void gx9_reset_key_filter_state(void)
     replay_scans       = 0u;
     replay_bits        = 0u;
     prev_raw           = 0u;
+    af_hold_scans      = 0u;
+    af_fired           = 0u;
+    af_replay_scans    = 0u;
+    swallow_fn2_until_release = 0u;
+    g_flt_hold_kw      = 0u;
+    g_flt_hold_next    = 0u;
+    g_flt_remember     = 0u;
     g_touch_fw_down    = 0u;
     g_touch_hold       = 0u;
     g_ldr.heartbeat    = 0u;
@@ -1898,6 +2067,7 @@ static void gx9_load_ui_assets_from_sd(void)
         gx9_post_set_aa_font(gx9_ui_get_font_wm());    /* Bind Hasselblad-style Futura-Medium AA font! */
         gx9_post_set_m43_mask(gx9_ui_get_m43_mask());  /* Bind user's Micro Four Thirds 4-bar crest! */
         gx9_hud_set_fonts(gx9_ui_get_font_v2(0u), gx9_ui_get_font_v2(1u), gx9_ui_get_font_wm());
+        gx9_float_set_fonts(gx9_ui_get_font_v2(0u), gx9_ui_get_font_v2(1u), gx9_ui_get_font_wm());
     }
 }
 
@@ -2707,11 +2877,215 @@ static void gx9_mark_recipe_edited(void)
 static void gx9_close_menu_cleanly(void)
 {
     g_ldr.open = 0u;
+    g_ldr.flt  = 0u;
+    g_flt_ready = 0u;
+    g_flt_hold_kw = 0u;
     g_ui.peek  = 0u;
     gx9_ui_refresh_state();
     gx9_clear_fullscreen_both();
     gx9_paint_dirty(DIRTY_FULL);
     if (g_cfg_dirty) gx9_save_cfg_path(CFG_PATH_SD);
+}
+
+/* ---- 9a. LUT Floating Card State Machine (nova-gx9 OSD alpha overlay) ---- */
+static u32 gx9_float_cat_total(u32 cid)
+{
+    if (cid == CAT_FAV_ID) return g_ldr.fav_count;
+    if (cid == CAT_MYLUT_ID) return g_ldr.cube_count;
+    if (cid < g_ldr.cat_count) return (u32)g_cats[cid].count;
+    return 0u;
+}
+
+static u32 gx9_float_row_slot(u32 cid, u32 row) /* row: 1..total */
+{
+    if (cid == CAT_FAV_ID) {
+        if (row == 0u || row > g_ldr.fav_count) return 0xffffffffu;
+        return (u32)g_favs[row - 1u];
+    }
+    if (cid == CAT_MYLUT_ID) {
+        if (row == 0u || row > g_ldr.cube_count) return 0xffffffffu;
+        return g_pack_lut_count + (row - 1u);
+    }
+    if (cid < g_ldr.cat_count) {
+        if (row == 0u || row > (u32)g_cats[cid].count) return 0xffffffffu;
+        return (u32)g_cats[cid].start_idx + (row - 1u);
+    }
+    return 0xffffffffu;
+}
+
+static u32 gx9_float_pos_of_slot(u32 cid, u32 slot, u32 total)
+{
+    for (u32 r = 1u; r <= total; r++) {
+        if (gx9_float_row_slot(cid, r) == slot) return r;
+    }
+    return 0u;
+}
+
+static void gx9_float_clamp_scroll(void)
+{
+    u32 rows = g_flt_st.total + 1u;
+    u32 sel  = g_flt_st.sel;
+    if (sel >= rows) sel = rows - 1u;
+    g_flt_st.sel = sel;
+    u32 sc = g_flt_st.scroll;
+    if (sel < sc) sc = sel;
+    else if (sel >= sc + GX9_FLT_ROWS) sc = sel - GX9_FLT_ROWS + 1u;
+    if (rows <= GX9_FLT_ROWS) sc = 0u;
+    else {
+        u32 max_sc = rows - GX9_FLT_ROWS;
+        if (sc > max_sc) sc = max_sc;
+    }
+    g_flt_st.scroll = sc;
+}
+
+static void gx9_float_sync_state(int reset_sel)
+{
+    u32 cid   = g_ldr.active_cat;
+    u32 total = gx9_float_cat_total(cid);
+
+    g_flt_st.open     = g_ldr.flt ? 1u : 0u;
+    g_flt_st.enabled  = g_ldr.lut_enabled ? 1u : 0u;
+    g_flt_st.strength = g_cur_rec.strength;
+    g_flt_st.total    = total;
+
+    if (reset_sel) {
+        u32 pos = (g_ldr.lut_enabled && g_ldr.lut_count > 0u)
+                  ? gx9_float_pos_of_slot(cid, g_ldr.active_slot, total) : 0u;
+        if (g_ldr.lut_enabled && total > 0u && pos == 0u) pos = 1u;
+        g_flt_st.sel    = pos;
+        g_flt_st.scroll = 0u;
+        g_flt_remember  = pos ? pos : 1u;
+        gx9_float_clamp_scroll();
+    } else {
+        gx9_float_clamp_scroll();
+    }
+
+    for (u32 v = 0u; v < GX9_FLT_ROWS; v++) {
+        u32 vi = g_flt_st.scroll + v;
+        if (vi == 0u) {
+            g_flt_st.row_name[v] = "OFF";
+            g_flt_st.row_kind[v] = GX9_FLT_ROW_OFF;
+        } else if (vi > total) {
+            g_flt_st.row_name[v] = "";
+            g_flt_st.row_kind[v] = GX9_FLT_ROW_OFF;
+        } else {
+            u32 slot = gx9_float_row_slot(cid, vi);
+            if (slot < g_ldr.lut_count) {
+                g_flt_st.row_name[v] = g_lut_meta[slot].name;
+                g_flt_st.row_kind[v] = (g_lut_meta[slot].flags & 1u) ? GX9_FLT_ROW_CUBE : GX9_FLT_ROW_NLUT;
+            } else {
+                g_flt_st.row_name[v] = "-";
+                g_flt_st.row_kind[v] = GX9_FLT_ROW_NLUT;
+            }
+        }
+    }
+    gx9_float_clamp_scroll();
+    if (g_flt_st.sel > 0u) g_flt_remember = g_flt_st.sel;
+    lock_scratch();
+    gx9_ui_refresh_state();
+    unlock_scratch();
+}
+
+static void gx9_float_apply_row(u32 row)
+{
+    u32 cid   = g_ldr.active_cat;
+    u32 total = gx9_float_cat_total(cid);
+    if (row > total) row = total ? 1u : 0u;
+    if (row == 0u) {
+        if (g_ldr.lut_enabled) {
+            g_ldr.lut_enabled = 0u;
+            gx9_sync_isp_state();
+            g_cfg_dirty = 1u;
+            g_cfg_wait_ticks = 0u;
+        }
+        g_flt_st.sel = 0u;
+        gx9_float_sync_state(0);
+        return;
+    }
+    u32 slot = gx9_float_row_slot(cid, row);
+    if (slot < g_ldr.lut_count) {
+        u32 keep = (cid == CAT_FAV_ID || cid == CAT_MYLUT_ID) ? 1u : 0u;
+        (void)gx9_apply_lut_slot(slot, keep);
+    }
+    g_flt_st.sel = row;
+    gx9_float_sync_state(0);
+}
+
+static void gx9_float_move(int delta)
+{
+    u32 rows = g_flt_st.total + 1u;
+    if (rows <= 1u || delta == 0) return;
+    int nxt = (int)g_flt_st.sel + (delta > 0 ? 1 : -1);
+    if (nxt < 0) nxt = (int)rows - 1;
+    if (nxt >= (int)rows) nxt = 0;
+    gx9_float_apply_row((u32)nxt);
+}
+
+static void gx9_float_strength_step(int delta)
+{
+    int v = (int)g_cur_rec.strength + delta;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    if (v == (int)g_cur_rec.strength) return;
+    g_cur_rec.strength = (u8)v;
+    gx9_mark_recipe_edited();
+    if (g_flt_st.sel == 0u && g_ldr.lut_enabled) {
+        u32 cid = g_ldr.active_cat;
+        u32 pos = gx9_float_pos_of_slot(cid, g_ldr.active_slot, gx9_float_cat_total(cid));
+        if (pos) g_flt_st.sel = pos;
+    }
+    gx9_float_sync_state(0);
+}
+
+static void gx9_float_toggle_lut(void)
+{
+    if (g_ldr.lut_enabled) {
+        if (g_flt_st.sel > 0u) g_flt_remember = g_flt_st.sel;
+        g_ldr.lut_enabled = 0u;
+        gx9_sync_isp_state();
+        g_cfg_dirty = 1u;
+        g_cfg_wait_ticks = 0u;
+        g_flt_st.sel = 0u;
+        gx9_float_sync_state(0);
+    } else {
+        u32 total = gx9_float_cat_total(g_ldr.active_cat);
+        u32 row = (g_flt_remember > 0u && g_flt_remember <= total) ? g_flt_remember
+                  : (total ? 1u : 0u);
+        if (row > 0u) gx9_float_apply_row(row);
+    }
+}
+
+static void gx9_float_repeat_tick(u32 now)
+{
+    u32 hk = g_ldr.raw_keys & (GX9_K_UP | GX9_K_DOWN | GX9_K_LEFT | GX9_K_RIGHT);
+    if (hk == 0u) {
+        g_flt_hold_kw = 0u;
+        return;
+    }
+    if (hk != g_flt_hold_kw) {
+        g_flt_hold_kw   = hk;
+        g_flt_hold_next = now + 450u; /* nav_float FL_REP_DELAY */
+        return;
+    }
+    if ((int)(now - g_flt_hold_next) < 0) return;
+    g_flt_hold_next = now + 250u;     /* nav_float FL_REP_PERIOD */
+    if (hk & GX9_K_UP)         gx9_float_move(-1);
+    else if (hk & GX9_K_DOWN)  gx9_float_move(+1);
+    else if (hk & GX9_K_LEFT)  gx9_float_strength_step(-10);
+    else if (hk & GX9_K_RIGHT) gx9_float_strength_step(+10);
+}
+
+static void gx9_close_float_cleanly(void)
+{
+    g_ldr.flt = 0u;
+    g_flt_ready = 0u;
+    g_flt_hold_kw = 0u;
+    gx9_float_clear_card_osd();
+    gx9_paint_dirty(DIRTY_NONE);
+    /* Don't block on a synchronous SD write here (half-press shutter right after
+     * closing the card should stay responsive): hand pending cfg/recipe edits to
+     * the ~800 ms debounced background autosave (40 ticks in plain Live View). */
+    if (g_cfg_dirty) g_cfg_wait_ticks = 0u;
 }
 
 /* Full-screen touch dispatcher (st: 1=press, 3=move/drag, 2=release) — covers all 8 pages! */
@@ -2982,6 +3356,10 @@ static int gx9_ldr_step(void)
     g_ldr.last_alive_tick = now;
     g_ldr.heartbeat = 0u;
     if (g_ldr.disabled_session) return 0;
+    if (g_flt_clear_pending) {
+        g_flt_clear_pending = 0u;
+        gx9_float_clear_card_osd();
+    }
 
     /* 4-Layer Eco-Sleep/Wake Automatic Detector:
      * Triggers on (1) tick jump >600ms or wrap, OR (2) returning to Live View 0x1001 from sleep/standby/menu!
@@ -2997,6 +3375,12 @@ static int gx9_ldr_step(void)
         if (g_ldr.open) {
             g_ldr.open = 0u;
             g_ui.peek  = 0u;
+        }
+        if (g_ldr.flt) {
+            g_ldr.flt = 0u;
+            g_flt_ready = 0u;
+            g_flt_hold_kw = 0u;
+            gx9_float_clear_card_osd();
         }
         gx9_install_hooks();
         gx9_sync_isp_state();
@@ -3077,21 +3461,38 @@ static int gx9_ldr_step(void)
             g_ui.peek  = 0u;
             g_sent_valid = 0u;
         }
+        if (g_ldr.flt) {
+            g_ldr.flt = 0u;
+            g_flt_ready = 0u;
+            g_flt_hold_kw = 0u;
+            gx9_float_clear_card_osd();
+        }
         return 0;
+    }
+
+    if (g_ldr.flt) {
+        if (!g_flt_ready) {
+            g_flt_ready = 1u;
+            gx9_float_sync_state(1);
+        }
+    } else {
+        g_flt_ready = 0u;
     }
 
     u32 ev;
     u32 dirty = DIRTY_NONE;
     int force_clear = 0;
     int lr = 0, ud = 0, dial = 0;
-    int btn_set = 0, btn_del = 0, btn_disp = 0, btn_afae = 0;
-    int do_open = 0, do_close = 0;
+    int btn_set = 0, btn_del = 0, btn_disp = 0, btn_afae = 0, btn_fn2 = 0;
+    int do_open = 0, do_close = 0, do_open_float = 0, do_close_float = 0;
 
     /* Coalesce queued dial ticks, directional inputs & touch packets for butter-smooth GX9 response */
     int touch_seen = 0, touch_x = 0, touch_y = 0, touch_st = 0;
     while (q_pop(&ev)) {
         if (ev == EV_OPEN_MENU)              do_open = 1;
         else if (ev == EV_CLOSE_MENU)        do_close = 1;
+        else if (ev == EV_OPEN_FLOAT)        do_open_float = 1;
+        else if (ev == EV_CLOSE_FLOAT)       do_close_float = 1;
         else if (ev & EV_TOUCH_FLAG) {
             touch_st = (int)((ev >> 24) & 3u);
             touch_x  = (int)((ev >> 12) & 0xfffu);
@@ -3104,6 +3505,7 @@ static int gx9_ldr_step(void)
         else if (ev & GX9_K_MENU)            btn_set  = 1;
         else if (ev & (GX9_K_DELETE | GX9_K_Q_MENU | GX9_K_PLAY)) btn_del = 1;
         else if (ev & GX9_K_AF_AE_LOCK)      btn_afae = 1;
+        else if (ev & GX9_K_FN2)             btn_fn2  = 1;
         else if (ev & GX9_K_RIGHT)           lr++;
         else if (ev & GX9_K_LEFT)            lr--;
         else if (ev & GX9_K_DOWN)            ud++;
@@ -3115,7 +3517,30 @@ static int gx9_ldr_step(void)
         return 1;
     }
 
+    if (do_open_float) {
+        if (!g_ldr.flt) {
+            g_ldr.flt = 1u;
+            g_flt_ready = 0u;
+        }
+        if (!g_flt_ready) {
+            g_flt_ready = 1u;
+            gx9_float_sync_state(1);
+        }
+    }
+
+    if (g_ldr.flt && (do_close_float || btn_fn2 || btn_del)) {
+        swallow_fn2_until_release = 1u;
+        gx9_close_float_cleanly();
+        return 1;
+    }
+
     if (do_open) {
+        if (g_ldr.flt) {
+            g_ldr.flt = 0u;
+            g_flt_ready = 0u;
+            g_flt_hold_kw = 0u;
+            gx9_float_clear_card_osd();
+        }
         g_ui.page = UI_PAGE_HOME;
         g_ui.peek = 0u;
         gx9_ui_refresh_state();
@@ -3594,6 +4019,9 @@ static int gx9_ldr_step(void)
                         /* Clean session disable until next cold boot! */
                         g_ldr.open = 0u;
                         g_ui.peek  = 0u;
+                        g_ldr.flt   = 0u;
+                        g_flt_ready = 0u;
+                        g_flt_hold_kw = 0u;
                         g_ldr.lut_enabled = 0u;
                         g_ldr.assist_mode = ASSIST_OFF;
                         g_wm.enabled = 0u;
@@ -3607,6 +4035,26 @@ static int gx9_ldr_step(void)
                 }
             }
         }
+    } else if (g_ldr.flt) {
+        if (ud != 0) {
+            int n = ud;
+            while (n != 0) { gx9_float_move(n > 0 ? 1 : -1); n += (n > 0 ? -1 : 1); }
+        }
+        if (dial != 0) {
+            int n = dial;
+            while (n != 0) { gx9_float_move(n > 0 ? 1 : -1); n += (n > 0 ? -1 : 1); }
+        }
+        if (lr != 0) {
+            int n = lr;
+            while (n != 0) { gx9_float_strength_step(n > 0 ? 10 : -10); n += (n > 0 ? -1 : 1); }
+        }
+        if (btn_set) {
+            gx9_float_apply_row(g_flt_st.sel);
+            gx9_close_float_cleanly();
+            return 1;
+        }
+        if (btn_afae) gx9_float_toggle_lut();
+        gx9_float_repeat_tick(now);
     }
 
     if (dirty != DIRTY_NONE) {
@@ -3684,6 +4132,21 @@ static int gx9_ldr_step(void)
             if (front != GX9_OSD0 && front != GX9_OSD1) front = 0u;
             g_ui_draw_lock = 1u;
             gx9_paint_custom_hud_target_locked(front);
+            g_ui_draw_lock = 0u;
+        }
+    }
+
+    /* 4b. ~12 Hz stock-LV floating card fallback when camera OpenVG hasn't flipped for >120ms */
+    static u32 s_flt_div;
+    if (!g_ldr.open && !g_prefs.custom_hud_on && g_ldr.flt && g_flt_ready &&
+        !g_ui_draw_lock && !g_ui_animating && ++s_flt_div >= 4u) {
+        s_flt_div = 0u;
+        if ((now - g_last_hud_swap_tick) >= 120u) {
+            u32 front = (*(const volatile u32 *)GX9_VOU_DISP_GEOM) & ~0xf0000000u;
+            if (front != GX9_OSD0 && front != GX9_OSD1) front = 0u;
+            g_ui_draw_lock = 1u;
+            gx9_paint_lv_stock_target_locked(front);
+            g_last_hud_swap_tick = sys_ticks();
             g_ui_draw_lock = 0u;
         }
     }
@@ -4329,7 +4792,11 @@ static void gx9_try_warm_resurrect(u32 from_tag)
     g_ui_animating = 0u;
     g_sent_valid   = 0u;
     g_ldr.open     = 0u;
+    g_ldr.flt      = 0u;
     g_ui.peek      = 0u;
+    g_flt_ready    = 0u;
+    g_flt_hold_kw  = 0u;
+    g_flt_clear_pending = 1u;
     gx9_reset_key_filter_state();
 
     typedef u32 *(*get_tcb_fn)(int);
@@ -4390,7 +4857,10 @@ static void gx9_sd_boot_task(u32 exinf)
         g_ui_animating = 0u;
         g_sent_valid   = 0u;
         g_ldr.open     = 0u;
+        g_ldr.flt      = 0u;
         g_ui.peek      = 0u;
+        g_flt_ready    = 0u;
+        g_flt_hold_kw  = 0u;
         gx9_install_hooks();
         if (!g_ldr.ui_assets_ok) gx9_load_ui_assets_from_sd();
         if (g_ldr.lut_count == 0u) gx9_load_luts_from_sd();
@@ -4504,7 +4974,11 @@ int gx9_sd_entry(void *arg)
         g_boot.stage = GB_REENTRY;
         gx9_reset_key_filter_state();
         g_ldr.open = 0u;
+        g_ldr.flt  = 0u;
         g_ui.peek  = 0u;
+        g_flt_ready = 0u;
+        g_flt_hold_kw = 0u;
+        g_flt_clear_pending = 1u;
         g_ui_draw_lock = 0u;
         g_ui_animating = 0u;
         g_sent_valid   = 0u;
