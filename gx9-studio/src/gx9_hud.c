@@ -136,20 +136,133 @@ static void hud_stroke_rrect(const hud_cv_t *c, int x, int y, int w, int h, int 
     }
 }
 
-static void hud_fill_ellipse(const hud_cv_t *c, int cx, int cy, int rx, int ry, u32 col)
+static u32 hud_isqrt(u32 n)
+{
+    u32 res = 0u;
+    u32 bit = 1u << 30;
+    while (bit > n) bit >>= 2;
+    while (bit != 0u) {
+        if (n >= res + bit) {
+            n -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
+}
+
+static void hud_aa_fill_ellipse(const hud_cv_t *c, int cx, int cy, int rx, int ry, u32 col)
 {
     if (rx <= 0 || ry <= 0) return;
-    int y0 = cy - ry; if (y0 < c->ry) y0 = c->ry;
-    int y1 = cy + ry; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
-    int rx2 = rx * rx, ry2 = ry * ry, lim = rx2 * ry2;
+    int y0 = cy - ry - 1; if (y0 < c->ry) y0 = c->ry;
+    int y1 = cy + ry + 1; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
+    if (y0 > y1) return;
+    u32 ca = col & 0xffu;
+    int r_in2 = 228 * 228, r_out2 = 276 * 276;
     for (int y = y0; y <= y1; y++) {
-        int dy = y - cy;
-        int dy2_rx2 = dy * dy * rx2;
-        for (int x = cx - rx; x <= cx + rx; x++) {
-            int dx = x - cx;
-            if (dx * dx * ry2 + dy2_rx2 <= lim) hud_put(c, x, y, col);
+        int ny = ((y - cy) * 256) / ry;
+        int ny2 = ny * ny;
+        for (int x = cx - rx - 1; x <= cx + rx + 1; x++) {
+            int nx = ((x - cx) * 256) / rx;
+            int d2 = nx * nx + ny2;
+            if (d2 >= r_out2) continue;
+            u32 aa = 255u;
+            if (d2 > r_in2) aa = (u32)(((r_out2 - d2) * 255) / (r_out2 - r_in2));
+            u32 fa = (ca * aa + 127u) / 255u;
+            if (fa > 0u) hud_put(c, x, y, (col & 0xffffff00u) | fa);
         }
     }
+}
+
+static void hud_aa_stroke_rrect(const hud_cv_t *c, int x, int y, int w, int h, int r, int hw_q8, u32 col)
+{
+    if (w <= 2 || h <= 2) return;
+    if (r < 0) r = 0;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    int y0 = y - 1; if (y0 < c->ry) y0 = c->ry;
+    int y1 = y + h; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
+    if (y0 > y1) return;
+    u32 ca = col & 0xffu;
+    int cx2 = x * 2 + w - 1;
+    int cy2 = y * 2 + h - 1;
+    int bx  = w - 1 - r * 2;
+    int by  = h - 1 - r * 2;
+    int r2  = r * 2;
+    int outer_q8 = hw_q8 + 128;
+    int inner_q8 = (hw_q8 > 128) ? (hw_q8 - 128) : 0;
+    int span_q8  = outer_q8 - inner_q8;
+
+    for (int py = y0; py <= y1; py++) {
+        int ay = py * 2 - cy2; if (ay < 0) ay = -ay;
+        int qy = ay - by;
+        for (int px = x - 1; px <= x + w; px++) {
+            int ax = px * 2 - cx2; if (ax < 0) ax = -ax;
+            int qx = ax - bx;
+            int dist_q8;
+            if (qx > 0 && qy > 0) {
+                dist_q8 = ((int)hud_isqrt((u32)(qx * qx + qy * qy)) - r2) << 7;
+            } else {
+                int m = (qx > qy) ? qx : qy;
+                dist_q8 = (m - r2) << 7;
+            }
+            if (dist_q8 < 0) dist_q8 = -dist_q8;
+            if (dist_q8 >= outer_q8) continue;
+            u32 aa = (dist_q8 <= inner_q8) ? 255u : (u32)(((outer_q8 - dist_q8) * 255) / span_q8);
+            u32 fa = (ca * aa + 127u) / 255u;
+            if (fa > 0u) hud_put(c, px, py, (col & 0xffffff00u) | fa);
+        }
+    }
+}
+
+static void hud_aa_line(const hud_cv_t *c, int x0, int y0, int x1, int y1, int hw_q8, u32 col)
+{
+    int dx = x1 - x0, dy = y1 - y0;
+    int len2 = dx * dx + dy * dy;
+    int len  = (len2 > 0) ? (int)hud_isqrt((u32)len2) : 1;
+    if (len < 1) len = 1;
+    int min_x = (x0 < x1 ? x0 : x1) - 2;
+    int max_x = (x0 > x1 ? x0 : x1) + 2;
+    int min_y = (y0 < y1 ? y0 : y1) - 2;
+    int max_y = (y0 > y1 ? y0 : y1) + 2;
+    if (min_y < c->ry) min_y = c->ry;
+    if (max_y >= c->ry + c->rh) max_y = c->ry + c->rh - 1;
+    if (min_y > max_y) return;
+
+    u32 ca = col & 0xffu;
+    int outer_q8 = hw_q8 + 128;
+    int inner_q8 = (hw_q8 > 128) ? (hw_q8 - 128) : 0;
+    int span_q8  = outer_q8 - inner_q8;
+
+    for (int y = min_y; y <= max_y; y++) {
+        int vy = y - y0;
+        for (int x = min_x; x <= max_x; x++) {
+            int vx = x - x0;
+            int proj = vx * dx + vy * dy;
+            int d_q8;
+            if (proj <= 0) {
+                d_q8 = (int)hud_isqrt((u32)(vx * vx + vy * vy)) << 8;
+            } else if (proj >= len2) {
+                int ex = x - x1, ey = y - y1;
+                d_q8 = (int)hud_isqrt((u32)(ex * ex + ey * ey)) << 8;
+            } else {
+                int cross = vx * dy - vy * dx;
+                if (cross < 0) cross = -cross;
+                d_q8 = (cross << 8) / len;
+            }
+            if (d_q8 >= outer_q8) continue;
+            u32 aa = (d_q8 <= inner_q8) ? 255u : (u32)(((outer_q8 - d_q8) * 255) / span_q8);
+            u32 fa = (ca * aa + 127u) / 255u;
+            if (fa > 0u) hud_put(c, x, y, (col & 0xffffff00u) | fa);
+        }
+    }
+}
+
+static void hud_fill_ellipse(const hud_cv_t *c, int cx, int cy, int rx, int ry, u32 col)
+{
+    hud_aa_fill_ellipse(c, cx, cy, rx, ry, col);
 }
 
 static void hud_line(const hud_cv_t *c, int x0, int y0, int x1, int y1, u32 col)
@@ -313,7 +426,12 @@ static u32 hud_sample_glyph_a(const hud_gl_t *g, const u8 *blob, int px, int py,
             }
             sum += row_sum * wy;
         }
-        return (sum + (total_w >> 1)) / total_w;
+        u32 a = (sum + (total_w >> 1)) / total_w;
+        /* Subtle stem-crispness gamma for Futura-Medium downscales: trims outer box-filter haze toward X2D Book weight */
+        if (a > 0u && a < 255u) {
+            a = (a + ((a * a + 128u) >> 8)) >> 1;
+        }
+        return a;
     }
     int sx_q8 = ((px * 2 + 1) * inv_s_q8 - 256) >> 1;
     int sy_q8 = ((py * 2 + 1) * inv_s_q8 - 256) >> 1;
@@ -399,31 +517,27 @@ static void hud_draw_apple_battery(const hud_cv_t *c, int cx, int cy, int pct)
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
 
-    /* Aspect-corrected ellipse (rx=19, ry=16) so 864->720 3:2 physical LCD shows a 100% PERFECT CIRCLE! */
-    int rx = 19, ry = 16;
-    int y0 = cy - ry - 4; if (y0 < c->ry) y0 = c->ry;
-    int y1 = cy + ry + 4; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
+    /* Match Mode Circle: rx=23, ry=19 fills 48px black bar (x=817..863) with thinner crisp ring! */
+    int rx = 23, ry = 19;
+    int y0 = cy - ry - 2; if (y0 < c->ry) y0 = c->ry;
+    int y1 = cy + ry + 2; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
     if (y0 > y1) return;
 
     int is_low = (pct <= 20);
-    u32 col_track = HUD_RGBA(56, 60, 68, 228);
+    u32 col_track = HUD_RGBA(56, 60, 68, 224);
     u32 col_ring  = is_low ? HUD_RGBA(255, 69, 58, 255)  : HUD_RGBA(48, 209, 88, 255); /* Apple Red vs Apple Green */
     u32 col_txt   = is_low ? HUD_RGBA(255, 102, 92, 255) : HUD_RGBA(248, 250, 254, 255);
 
     int sweep_qdeg = (pct * 1440 + 50) / 100; /* 0..1440 quarter-degrees */
 
-    /* Normalized radius^2 in Q8 around r_mid = 1.0 (in 256-unit ring space: inner 0.77 -> outer 1.00)
-     * Use exact ellipse distance metric: dist2 = (dx*256/rx)^2 + (dy*256/ry)^2 in Q16:
-     *   r_in  = 196 (0.765) -> r_in2  = 38416
-     *   r_out = 256 (1.000) -> r_out2 = 65536 */
-    int r_in2  = 192 * 192;
-    int r_out2 = 256 * 256;
-    int r_aa_in  = 182 * 182;
+    int r_in2    = 230 * 230;
+    int r_out2   = 256 * 256;
+    int r_aa_in  = 218 * 218;
     int r_aa_out = 266 * 266;
 
     /* Compute rounded end-cap centers for start (0 deg = 12 o'clock) and end (pct*360 deg) */
-    int cap_r_mid = 224; /* midpoint between 192 and 256 */
-    int cap_rad2  = 34 * 34; /* half ring thickness in normalized Q8 space */
+    int cap_r_mid = 243;
+    int cap_rad2  = 15 * 15;
     int s_sin = 0, s_cos = 255, e_sin = 0, e_cos = 255;
     if (pct > 0 && pct < 100) {
         hud_cw_sincos((pct * 360 + 50) / 100, &e_sin, &e_cos);
@@ -431,11 +545,13 @@ static void hud_draw_apple_battery(const hud_cv_t *c, int cx, int cy, int pct)
     int scx_q8 = (cap_r_mid * s_sin) >> 8, scy_q8 = -(cap_r_mid * s_cos) >> 8;
     int ecx_q8 = (cap_r_mid * e_sin) >> 8, ecy_q8 = -(cap_r_mid * e_cos) >> 8;
 
+    int x0 = cx - rx - 1; if (x0 < 816) x0 = 816;
+    int x1 = cx + rx + 1; if (x1 >= (int)HUD_W) x1 = (int)HUD_W - 1;
     for (int y = y0; y <= y1; y++) {
         int dy = y - cy;
         int ny = (dy * 256) / ry;
         int ny2 = ny * ny;
-        for (int x = cx - rx - 3; x <= cx + rx + 3; x++) {
+        for (int x = x0; x <= x1; x++) {
             int dx = x - cx;
             int nx = (dx * 256) / rx;
             int d2 = nx * nx + ny2;
@@ -480,31 +596,33 @@ static void hud_draw_apple_battery(const hud_cv_t *c, int cx, int cy, int pct)
     *p = '\0';
 
     const u8 *fn = g_hud_fwm ? g_hud_fwm : g_hud_f0;
-    int sc_q8 = (pct >= 100) ? 102 : 124;
+    int sc_q8 = (pct >= 100) ? 124 : 148;
     u16 lh = fn ? hud_rd16(fn) : 20u;
     int th = ((int)lh * sc_q8 + 128) >> 8;
     hud_draw_text(c, fn, pb, cx, cy - th / 2 - 1, sc_q8, 0, col_txt, 1, 0);
 }
 
-/* ---- 4b. Aspect-Corrected Circular Mode Badge (Perfect Circle on 3:2 Physical LCD!) ---- */
+/* ---- 4b. Aspect-Corrected Circular Mode Badge (Same size & height as Battery Ring, fills 48px bar!) ---- */
 static void hud_draw_mode_circle(const hud_cv_t *c, int cx, int cy, const char *mode_str, u32 col_ring, u32 col_txt)
 {
-    int rx = 20, ry = 17; /* Aspect-corrected 3:2 circle inside 48px left bar (x=4..44) */
-    int y0 = cy - ry - 3; if (y0 < c->ry) y0 = c->ry;
-    int y1 = cy + ry + 3; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
+    int rx = 23, ry = 19; /* Exact match with Battery Ring (x=1..47, y=9..47) */
+    int y0 = cy - ry - 2; if (y0 < c->ry) y0 = c->ry;
+    int y1 = cy + ry + 2; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
     if (y0 > y1) return;
 
     u32 col_fill = HUD_RGBA(14, 16, 20, 240);
-    int r_in2    = 214 * 214;
+    int r_in2    = 230 * 230;
     int r_out2   = 256 * 256;
-    int r_aa_in  = 200 * 200;
-    int r_aa_out = 270 * 270;
+    int r_aa_in  = 218 * 218;
+    int r_aa_out = 266 * 266;
 
+    int x0 = cx - rx - 1; if (x0 < 0) x0 = 0;
+    int x1 = cx + rx + 1; if (x1 >= 48) x1 = 47;
     for (int y = y0; y <= y1; y++) {
         int dy = y - cy;
         int ny = (dy * 256) / ry;
         int ny2 = ny * ny;
-        for (int x = cx - rx - 3; x <= cx + rx + 3; x++) {
+        for (int x = x0; x <= x1; x++) {
             int dx = x - cx;
             int nx = (dx * 256) / rx;
             int d2 = nx * nx + ny2;
@@ -524,13 +642,13 @@ static void hud_draw_mode_circle(const hud_cv_t *c, int cx, int cy, const char *
 
     const u8 *fn = g_hud_fwm ? g_hud_fwm : g_hud_f1;
     const char *ms = (mode_str && mode_str[0]) ? mode_str : "A";
-    int sc_q8 = (ms[1] != '\0' && ms[2] != '\0') ? 128 : ((ms[1] != '\0') ? 152 : 196);
+    int sc_q8 = (ms[1] != '\0' && ms[2] != '\0') ? 132 : ((ms[1] != '\0') ? 160 : 204);
     u16 lh = fn ? hud_rd16(fn) : 20u;
     int th = ((int)lh * sc_q8 + 128) >> 8;
     hud_draw_text(c, fn, ms, cx, cy - th / 2 - 1, sc_q8, 0, col_txt, 1, 0);
 }
 
-/* ---- 4c. Enlarged Minimalist Flash Mode Vector Icon (OFF / AUTO / ON / SLOW) ---- */
+/* ---- 4c. Smooth Anti-Aliased Minimalist Flash Mode Vector Icon (OFF / AUTO / ON / SLOW) ---- */
 static void hud_draw_flash_icon(const hud_cv_t *c, int cx, int cy, u8 flash_mode, u32 c_white, u32 c_amber, u32 c_dim)
 {
     if (cy + 18 <= c->ry || cy - 18 >= c->ry + c->rh) return;
@@ -538,51 +656,59 @@ static void hud_draw_flash_icon(const hud_cv_t *c, int cx, int cy, u8 flash_mode
               (flash_mode == HUD_FLASH_ON)  ? c_amber : c_white;
 
     int bx = (flash_mode == HUD_FLASH_AUTO || flash_mode == HUD_FLASH_SLOW) ? (cx - 6) : cx;
-    hud_line(c, bx + 3, cy - 12, bx - 6, cy + 0, col);
-    hud_line(c, bx + 4, cy - 12, bx - 5, cy + 0, col);
-    hud_line(c, bx + 5, cy - 12, bx - 4, cy + 0, col);
-    hud_fill_rect(c, bx - 6, cy - 1, 13, 3, col);
-    hud_line(c, bx + 6, cy + 1, bx - 3, cy + 13, col);
-    hud_line(c, bx + 5, cy + 1, bx - 4, cy + 13, col);
-    hud_line(c, bx + 4, cy + 1, bx - 5, cy + 13, col);
+    hud_aa_line(c, bx + 4, cy - 12, bx - 5, cy + 0, 192, col);
+    hud_aa_line(c, bx - 5, cy + 0,  bx + 5, cy + 0, 192, col);
+    hud_aa_line(c, bx + 5, cy + 0,  bx - 4, cy + 12, 192, col);
 
     if (flash_mode == HUD_FLASH_OFF) {
-        u32 sl = HUD_RGBA(158, 164, 176, 232);
-        hud_line(c, bx - 10, cy - 10, bx + 10, cy + 10, sl);
-        hud_line(c, bx - 10, cy -  9, bx +  9, cy + 10, sl);
+        u32 sl = HUD_RGBA(158, 164, 176, 224);
+        hud_aa_line(c, bx - 10, cy - 10, bx + 10, cy + 10, 176, sl);
     } else if (flash_mode == HUD_FLASH_AUTO || flash_mode == HUD_FLASH_SLOW) {
         const u8 *fn = g_hud_fwm ? g_hud_fwm : g_hud_f0;
         const char *tag = (flash_mode == HUD_FLASH_AUTO) ? "A" : "S";
-        hud_draw_text(c, fn, tag, bx + 11, cy - 6, 132, 0, c_white, 1, 0);
+        hud_draw_text(c, fn, tag, bx + 12, cy - 7, 132, 0, c_white, 1, 0);
     }
 }
 
-/* ---- 4d. Enlarged Minimalist Metering Mode Vector Icon (Multi / Center / Spot) ---- */
+/* ---- 4d. Smooth Anti-Aliased Minimalist Metering Mode Vector Icon (Multi / Center / Spot) ---- */
 static void hud_draw_metering_icon(const hud_cv_t *c, int cx, int cy, u8 meter_mode, u32 col)
 {
     if (cy + 16 <= c->ry || cy - 16 >= c->ry + c->rh) return;
-    /* Bold 2px outer rounded viewfinder frame (34x24 inside 48px bar) */
-    hud_stroke_rrect(c, cx - 17, cy - 12, 34, 24, 4, col);
-    hud_stroke_rrect(c, cx - 16, cy - 11, 32, 22, 3, col);
+    /* Crisp 1.5px AA outer rounded viewfinder frame (32x22 inside 48px bar) */
+    hud_aa_stroke_rrect(c, cx - 16, cy - 11, 32, 22, 4, 176, col);
 
     if (meter_mode == HUD_METER_SPOT) {
-        hud_fill_ellipse(c, cx, cy, 5, 4, col);
+        hud_aa_fill_ellipse(c, cx, cy, 4, 3, col);
     } else if (meter_mode == HUD_METER_CENTER) {
-        for (int a = 0; a < 360; a += 10) {
-            int s, co; hud_cw_sincos(a, &s, &co);
-            hud_put(c, cx + ((9 * s + 128) >> 8), cy - ((7 * co + 128) >> 8), col);
-            hud_put(c, cx + ((8 * s + 128) >> 8), cy - ((6 * co + 128) >> 8), col);
+        int rx = 8, ry = 6;
+        int r_in2 = 176 * 176, r_out2 = 256 * 256;
+        int r_aa_in = 148 * 148, r_aa_out = 284 * 284;
+        int y0 = cy - ry - 1; if (y0 < c->ry) y0 = c->ry;
+        int y1 = cy + ry + 1; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
+        u32 ca = col & 0xffu;
+        for (int y = y0; y <= y1; y++) {
+            int ny = ((y - cy) * 256) / ry, ny2 = ny * ny;
+            for (int x = cx - rx - 1; x <= cx + rx + 1; x++) {
+                int nx = ((x - cx) * 256) / rx;
+                int d2 = nx * nx + ny2;
+                if (d2 < r_aa_in || d2 > r_aa_out) continue;
+                u32 aa = 255u;
+                if (d2 < r_in2)       aa = (u32)(((d2 - r_aa_in) * 255) / (r_in2 - r_aa_in));
+                else if (d2 > r_out2) aa = (u32)(((r_aa_out - d2) * 255) / (r_aa_out - r_out2));
+                u32 fa = (ca * aa + 127u) / 255u;
+                if (fa > 0u) hud_put(c, x, y, (col & 0xffffff00u) | fa);
+            }
         }
     } else {
-        hud_fill_ellipse(c, cx, cy, 4, 3, col);
-        hud_fill_rect(c, cx - 12, cy - 7, 5, 2, col);
-        hud_fill_rect(c, cx - 12, cy - 7, 2, 5, col);
-        hud_fill_rect(c, cx +  7, cy - 7, 5, 2, col);
-        hud_fill_rect(c, cx + 10, cy - 7, 2, 5, col);
-        hud_fill_rect(c, cx - 12, cy + 6, 5, 2, col);
-        hud_fill_rect(c, cx - 12, cy + 3, 2, 5, col);
-        hud_fill_rect(c, cx +  7, cy + 6, 5, 2, col);
-        hud_fill_rect(c, cx + 10, cy + 3, 2, 5, col);
+        hud_aa_fill_ellipse(c, cx, cy, 4, 3, col);
+        hud_aa_line(c, cx - 10, cy - 6, cx - 6,  cy - 6, 144, col);
+        hud_aa_line(c, cx - 10, cy - 6, cx - 10, cy - 3, 144, col);
+        hud_aa_line(c, cx + 6,  cy - 6, cx + 10, cy - 6, 144, col);
+        hud_aa_line(c, cx + 10, cy - 6, cx + 10, cy - 3, 144, col);
+        hud_aa_line(c, cx - 10, cy + 6, cx - 6,  cy + 6, 144, col);
+        hud_aa_line(c, cx - 10, cy + 3, cx - 10, cy + 6, 144, col);
+        hud_aa_line(c, cx + 6,  cy + 6, cx + 10, cy + 6, 144, col);
+        hud_aa_line(c, cx + 10, cy + 3, cx + 10, cy + 6, 144, col);
     }
 }
 
@@ -591,14 +717,14 @@ static void hud_draw_wb_stack(const hud_cv_t *c, const u8 *fb, int lx, int y_top
 {
     if (!fb || !wbs || !wbs[0]) return;
     if (wbs[0] == 'A' && wbs[1] == 'W' && wbs[2] == 'B' && wbs[3] == '\0') {
-        hud_draw_text(c, fb, "A",  lx, y_top,      192, 0, col, 1, 0);
-        hud_draw_text(c, fb, "WB", lx, y_top + 22, 192, 0, col, 1, 0);
+        hud_draw_text(c, fb, "A",  lx, y_top,      168, 0, col, 1, 0);
+        hud_draw_text(c, fb, "WB", lx, y_top + 20, 168, 0, col, 1, 0);
         return;
     }
     if (wbs[0] == 'A' && wbs[1] == 'W' && wbs[2] == 'B' && wbs[3] == 'c' && wbs[4] == '\0') {
-        int sc2 = hud_fit_scale(fb, "WBc", 180, 44);
-        hud_draw_text(c, fb, "A",   lx, y_top,      188, 0, col, 1, 0);
-        hud_draw_text(c, fb, "WBc", lx, y_top + 22, sc2, 0, col, 1, 0);
+        int sc2 = hud_fit_scale(fb, "WBc", 162, 44);
+        hud_draw_text(c, fb, "A",   lx, y_top,      164, 0, col, 1, 0);
+        hud_draw_text(c, fb, "WBc", lx, y_top + 20, sc2, 0, col, 1, 0);
         return;
     }
     int len = 0;
@@ -607,16 +733,118 @@ static void hud_draw_wb_stack(const hud_cv_t *c, const u8 *fb, int lx, int y_top
         char knum[8];
         for (int i = 0; i < len - 1; i++) knum[i] = wbs[i];
         knum[len - 1] = '\0';
-        int sc1 = hud_fit_scale(fb, knum, 172, 44);
+        int sc1 = hud_fit_scale(fb, knum, 158, 44);
         hud_draw_text(c, fb, knum, lx, y_top + 2,  sc1, 0, col, 1, 0);
-        hud_draw_text(c, fb, "K",  lx, y_top + 22, 156, 0, col, 1, 0);
+        hud_draw_text(c, fb, "K",  lx, y_top + 20, 144, 0, col, 1, 0);
         return;
     }
-    int sc = hud_fit_scale(fb, wbs, 184, 44);
+    int sc = hud_fit_scale(fb, wbs, 168, 44);
     u16 lh = hud_rd16(fb);
     int out_lh = ((int)lh * sc + 128) >> 8;
     int wy = y_top + (slot_h - out_lh) / 2;
     hud_draw_text(c, fb, wbs, lx, wy, sc, 0, col, 1, 0);
+}
+
+/* ---- 4f. Hasselblad-Style Edge Spirit Level (Zero ticks/mask, AA hollow ring + dot, band-clipped) ---- */
+static int hud_level_offset(int deg10, int max_px)
+{
+    int neg = (deg10 < 0);
+    int a = neg ? -deg10 : deg10;
+    if (a > 150) a = 150;
+    int px = (a * max_px + 75) / 150;
+    if (px > max_px) px = max_px;
+    return neg ? -px : px;
+}
+
+static void hud_aa_ring(const hud_cv_t *c, int cx, int cy, int rx, int ry, u32 col)
+{
+    int y0 = cy - ry - 1; if (y0 < c->ry) y0 = c->ry;
+    int y1 = cy + ry + 1; if (y1 >= c->ry + c->rh) y1 = c->ry + c->rh - 1;
+    if (y0 > y1) return;
+    u32 ca = col & 0xffu;
+    const int r_aa_in = 204 * 204, r_in2 = 224 * 224, r_out2 = 256 * 256, r_aa_out = 276 * 276;
+    for (int y = y0; y <= y1; y++) {
+        int ny = ((y - cy) * 256) / ry, ny2 = ny * ny;
+        for (int x = cx - rx - 1; x <= cx + rx + 1; x++) {
+            int nx = ((x - cx) * 256) / rx;
+            int d2 = nx * nx + ny2;
+            if (d2 < r_aa_in || d2 > r_aa_out) continue;
+            u32 aa = 255u;
+            if (d2 < r_in2)       aa = (u32)(((d2 - r_aa_in) * 255) / (r_in2 - r_aa_in));
+            else if (d2 > r_out2) aa = (u32)(((r_aa_out - d2) * 255) / (r_aa_out - r_out2));
+            u32 fa = (ca * aa + 127u) / 255u;
+            if (fa > 0u) hud_put(c, x, y, (col & 0xffffff00u) | fa);
+        }
+    }
+}
+
+static void hud_draw_level_axis(const hud_cv_t *c, int cx, int cy, int lo_span, int hi_span,
+                                int off, int vert, int ok)
+{
+    const int rx = 18, ry = 15; /* 80% of battery ring (23x19) */
+    int pad = vert ? (hi_span + 1) : (ry + 1);
+    if (cy + pad < c->ry || cy - (vert ? lo_span + 1 : pad) >= c->ry + c->rh) return;
+
+    u32 col_ring = ok ? HUD_RGBA(48, 209, 88, 255) : HUD_RGBA(252, 253, 255, 245);
+    u32 col_line = ok ? HUD_RGBA(48, 209, 88, 210) : HUD_RGBA(252, 253, 255, 175);
+
+    if (vert) {
+        if (lo_span > ry) hud_fill_rect(c, cx, cy - lo_span, 1, lo_span - ry, col_line);
+        if (hi_span > ry) hud_fill_rect(c, cx, cy + ry + 1, 1, hi_span - ry, col_line);
+        hud_aa_ring(c, cx, cy, rx, ry, col_ring);
+        hud_aa_fill_ellipse(c, cx, cy + off, 15, 12, col_ring);
+    } else {
+        if (lo_span > rx) hud_fill_rect(c, cx - lo_span, cy, lo_span - rx, 1, col_line);
+        if (hi_span > rx) hud_fill_rect(c, cx + rx + 1, cy, hi_span - rx, 1, col_line);
+        hud_aa_ring(c, cx, cy, rx, ry, col_ring);
+        hud_aa_fill_ellipse(c, cx + off, cy, 15, 12, col_ring);
+    }
+}
+
+static void hud_draw_spirit_level(const hud_cv_t *c, const gx9_hud_state_t *st, int fn_open)
+{
+    if (!st->level_valid) return;
+
+    int r_ok = (st->roll10 >= -5 && st->roll10 <= 5);
+    int p_ok = (st->pitch10 >= -5 && st->pitch10 <= 5);
+
+    if (st->level_ori == 8u) {
+        /* Portrait CCW (-90 deg, grip on top):
+         *   Physical bottom = LCD left  (vertical bar at x=78, y=70..410) -> ROLL
+         *   Physical right  = LCD bottom (horizontal bar at y=420, x=247..617) -> PITCH */
+        int r_off = r_ok ? 0 : hud_level_offset(st->roll10, 158);
+        int p_off = p_ok ? 0 : hud_level_offset(st->pitch10, 170);
+        hud_draw_level_axis(c, 78, 240, 170, 170, r_off, 1, r_ok);
+        hud_draw_level_axis(c, 432, 420, 185, 185, p_off, 0, p_ok);
+    } else if (st->level_ori == 6u) {
+        /* Portrait CW (+90 deg, grip on bottom):
+         *   Physical bottom = LCD right (vertical bar at x=774, y=52..345, yields on Fn open) -> ROLL
+         *   Physical right  = LCD top   (horizontal bar at y=58, x=247..617) -> PITCH */
+        int p_off = p_ok ? 0 : -hud_level_offset(st->pitch10, 170);
+        hud_draw_level_axis(c, 432, 58, 185, 185, p_off, 0, p_ok);
+        if (!fn_open) {
+            int r_off = r_ok ? 0 : -hud_level_offset(st->roll10, 133);
+            hud_draw_level_axis(c, 774, 198, 146, 147, r_off, 1, r_ok);
+        }
+    } else if (st->level_ori == 3u) {
+        /* Upside-down landscape (180 deg): inverted roll & pitch signs */
+        int r_off = r_ok ? 0 : -hud_level_offset(st->roll10, 170);
+        hud_draw_level_axis(c, 432, 420, 185, 185, r_off, 0, r_ok);
+        if (!fn_open) {
+            int p_off = p_ok ? 0 : hud_level_offset(st->pitch10, 133);
+            hud_draw_level_axis(c, 774, 198, 146, 147, p_off, 1, p_ok);
+        }
+    } else {
+        /* Normal landscape (ori == 1 or 0):
+         *   1) Bottom horizontal bar: length 370 (x=247..617), cy=420 clear of y>=439 params -> ROLL
+         *   2) Right vertical bar: x=774, y=52..345 (below battery, above Fn), yields when Fn open -> PITCH */
+        int r_off = r_ok ? 0 : hud_level_offset(st->roll10, 170);
+        hud_draw_level_axis(c, 432, 420, 185, 185, r_off, 0, r_ok);
+        if (!fn_open) {
+            int p_off = p_ok ? 0 : -hud_level_offset(st->pitch10, 133);
+            hud_draw_level_axis(c, 774, 198, 146, 147, p_off, 1, p_ok);
+        }
+    }
 }
 
 /* ---- 7. Main Band Renderer for v12.0 Authentic Hardware-Bound 3:2 Minimalist HUD ---- */
@@ -658,37 +886,37 @@ void gx9_hud_render_band(const gx9_hud_state_t *st, u32 ry, u32 rh, u32 *out_buf
     /* 1) Aspect-Corrected Perfect CIRCLE Exposure Mode Badge (y=12..44, mirrors right Apple Battery Ring!) */
     hud_draw_mode_circle(&cv, lx, 28, st->mode_str, c_orange, c_white);
 
-    /* 2) LUT Active Badge [LUT] (y=54..80) */
+    /* 2) LUT Active Badge [LUT] (y=56..80) */
     if (st->show_lut_badge && st->lut_enabled) {
-        hud_fill_rrect(&cv, 2, 54, 44, 26, 6, HUD_RGBA(232, 194, 102, 42));
-        hud_stroke_rrect(&cv, 2, 54, 44, 26, 6, c_gold);
-        hud_draw_text(&cv, fwm, "LUT", lx, 56, 164, 0, c_gold, 1, 0);
+        hud_fill_rrect(&cv, 3, 56, 42, 24, 5, HUD_RGBA(232, 194, 102, 36));
+        hud_aa_stroke_rrect(&cv, 3, 56, 42, 24, 5, 160, c_gold);
+        hud_draw_text(&cv, fwm, "LUT", lx, 57, 152, 0, c_gold, 1, 0);
     } else if (st->show_lut_badge) {
-        hud_stroke_rrect(&cv, 2, 54, 44, 26, 6, HUD_RGBA(110, 116, 128, 128));
-        hud_draw_text(&cv, fwm, "LUT", lx, 56, 164, 0, c_dim, 1, 0);
+        hud_aa_stroke_rrect(&cv, 3, 56, 42, 24, 5, 144, HUD_RGBA(110, 116, 128, 136));
+        hud_draw_text(&cv, fwm, "LUT", lx, 57, 152, 0, c_dim, 1, 0);
     }
 
-    /* 3) Enlarged Pure-Code Status Stack inside 48px bar (AF / Quality / 2-line A-WB / IS) */
+    /* 3) Unified Hasselblad X2D-style Status Stack inside 48px bar (AF / Quality / 2-line A-WB / IS) */
     const char *afs = st->af_str[0] ? st->af_str : "AFS";
-    hud_draw_text(&cv, fwm, afs, lx, 92, hud_fit_scale(fwm, afs, 192, 44), 0,
+    hud_draw_text(&cv, fwm, afs, lx, 92, hud_fit_scale(fwm, afs, 168, 44), 0,
                   st->is_mf ? c_yellow : c_white, 1, 0);
 
     const char *qs = (st->qual_mode == HUD_QUAL_RAW)  ? "RAW" :
                      (st->qual_mode == HUD_QUAL_RAWJ) ? "R+J" : "JPG";
-    hud_draw_text(&cv, fwm, qs, lx, 126, hud_fit_scale(fwm, qs, 180, 44), 0, c_sub, 1, 0);
+    hud_draw_text(&cv, fwm, qs, lx, 124, hud_fit_scale(fwm, qs, 162, 44), 0, c_sub, 1, 0);
 
     const char *wbs = st->wb_str[0] ? st->wb_str : "AWB";
-    hud_draw_wb_stack(&cv, fwm, lx, 160, 48, wbs, c_sub);
+    hud_draw_wb_stack(&cv, fwm, lx, 158, 46, wbs, c_sub);
 
     /* Compact [IS] stabilization badge (only when stabilizer is ON) */
     if (st->is_stabilized) {
-        hud_stroke_rrect(&cv, 4, 220, 40, 24, 5, HUD_RGBA(255, 255, 255, 96));
-        hud_draw_text(&cv, fwm, "IS", lx, 222, 164, 0, c_sub, 1, 0);
+        hud_aa_stroke_rrect(&cv, 5, 218, 38, 22, 4, 144, HUD_RGBA(255, 255, 255, 108));
+        hud_draw_text(&cv, fwm, "IS", lx, 219, 152, 0, c_sub, 1, 0);
     }
 
-    /* 4) Enlarged Flash Mode Vector Icon (y=304) & Metering Mode Vector Icon (y=368) */
-    hud_draw_flash_icon(&cv, lx, 304, st->flash_mode, c_white, c_yellow, c_dim);
-    hud_draw_metering_icon(&cv, lx, 368, st->meter_mode, c_sub);
+    /* 4) Smooth Anti-Aliased Flash Mode Vector Icon (y=302) & Metering Mode Vector Icon (y=366) */
+    hud_draw_flash_icon(&cv, lx, 302, st->flash_mode, c_white, c_yellow, c_dim);
+    hud_draw_metering_icon(&cv, lx, 366, st->meter_mode, c_sub);
 
 
     /* === B. RIGHT BLACK PILLARBOX (x = 816..863, center rx = 840) — hidden when native Fn drawer expanded! === */
@@ -775,7 +1003,7 @@ void gx9_hud_render_band(const gx9_hud_state_t *st, u32 ry, u32 rh, u32 *out_buf
         iso_s[4] = 'A'; iso_s[5] = '\0';
     }
 
-    int y_num = 439, tx = fn_open ? 136 : 154, ax = fn_open ? 264 : 296;
+    int y_num = 439, tx = fn_open ? 136 : 154, ax = fn_open ? 262 : 292;
     /* 1) Shutter Speed + Yellow Active Underline ONLY in S or M mode! */
     hud_draw_text(&cv, fwm, tv_s, tx, y_num, 232, 1, c_white, 1, 1);
     if (st->mode_kind == HUD_MODE_S || st->mode_kind == HUD_MODE_M) {
@@ -797,7 +1025,7 @@ void gx9_hud_render_band(const gx9_hud_state_t *st, u32 ry, u32 rh, u32 *out_buf
     }
 
     /* 3) Live Real-Time ISO (shifts gently left if native Fn drawer expanded so zero overlap!) */
-    hud_draw_text(&cv, fwm, iso_s, fn_open ? 430 : 484, y_num + 2, 198, 1, c_white, 1, 1);
+    hud_draw_text(&cv, fwm, iso_s, fn_open ? 426 : 492, y_num + 2, 198, 1, c_white, 1, 1);
 
     /* 4) Remaining Shots (rebalanced bottom row; OEM Plane A provides native live histogram) */
     char shb[10];
@@ -810,7 +1038,10 @@ void gx9_hud_render_band(const gx9_hud_state_t *st, u32 ry, u32 rh, u32 *out_buf
         int k = 0; while (n > 0) shb[k++] = tmp[--n];
         shb[k] = '\0';
     }
-    hud_draw_text(&cv, fwm, shb, fn_open ? 632 : 700, y_num + 3, fn_open ? 176 : 188, 0, c_sub, 1, 1);
+    hud_draw_text(&cv, fwm, shb, fn_open ? 644 : 726, y_num + 3, fn_open ? 176 : 188, 0, c_sub, 1, 1);
+
+    /* === E. MINIMALIST EDGE SPIRIT LEVEL (Bottom Roll Bar + Right Pitch Bar, zero mask/box) === */
+    hud_draw_spirit_level(&cv, st, fn_open);
 }
 
 void gx9_hud_render_full(const gx9_hud_state_t *st, u32 *out_864x480)

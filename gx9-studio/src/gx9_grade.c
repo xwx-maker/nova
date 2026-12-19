@@ -105,9 +105,17 @@ void gx9_recipe_reset_finetune(gx9_recipe_t *r)
     r->film_wb_off   = 0u;
 }
 
+#include "gx9_color.h"
+gx9_effects_t gx9_fx;
+static int grading_active(void)
+{
+    if (gx9_fx.value[FX_DENSITY]) return 1;
+    for(int i=FX_WHEEL;i<FX_CNR;i++) if(gx9_fx.value[i]) return 1;
+    return 0;
+}
 int gx9_recipe_curve_active(const gx9_recipe_t *r)
 {
-    return (r->exposure || r->contrast || r->ft_contrast ||
+    return (gx9_fx.value[FX_ROLL] || r->exposure || r->contrast || r->ft_contrast ||
             r->shadows || r->highlights || r->blacks || r->whites) ? 1 : 0;
 }
 
@@ -179,7 +187,7 @@ int gx9_curve_eval_q14(const gx9_recipe_t *r, int y)
         y = lo + (((hi - lo) * y) >> 14);
         y = clamp_i(y, 0, 16384);
     }
-    return y;
+    return film_shoulder(y,gx9_fx.value[FX_ROLL]);
 }
 
 /* Shared continuous Q2 (0..252) grading core: Saturation + Tone Curve + Calibrated 8-Band HSL */
@@ -254,9 +262,99 @@ static void apply_recipe_q2(const gx9_recipe_t *r, int crv_on, int hsl_on, int s
         }
     }
 
+    if (grading_active()) {
+        int cb=clamp_i(cbq-128,-128,127), cr=clamp_i(crq-128,-128,127);
+        yq=clamp_i(yq,0,252);
+        film_color(&yq,&cb,&cr,gx9_fx.value[FX_DENSITY],gx9_fx.value+FX_WHEEL);
+        cbq=cb+128;
+        crq=cr+128;
+    }
     *yq_p  = clamp_i(yq,  0, 252);
     *cbq_p = clamp_i(cbq, 0, 252);
     *crq_p = clamp_i(crq, 0, 252);
+}
+
+static inline int div_round_sym(int num, int den)
+{
+    if (den <= 0) return 0;
+    return (num >= 0) ? ((num + (den >> 1)) / den) : ((num - (den >> 1)) / den);
+}
+
+/* Measure baked neutral-gray chroma bias along the 9-pt gray axis (Cb=32, Cr=32)
+ * of a 9x9x9 YCbCr 3D LUT and compute a bounded neutralizing correction in Q2 steps. */
+static void compute_bounded_gray_corr_q2(const int cb_err_q2[9], const int cr_err_q2[9],
+                                         int *out_corr_cb_q2, int *out_corr_cr_q2)
+{
+    /* Weight mid-tones (iy=1..7) smoothly, ignoring crushed black (0) & specular white (8). */
+    static const int gray_w[9] = { 0, 1, 2, 3, 4, 3, 2, 1, 0 };
+    int sum_cb = 0, sum_cr = 0, sum_w = 0;
+    for (int iy = 0; iy < 9; iy++) {
+        int w = gray_w[iy];
+        if (w <= 0) continue;
+        sum_cb += w * cb_err_q2[iy];
+        sum_cr += w * cr_err_q2[iy];
+        sum_w  += w;
+    }
+    int cast_cb = div_round_sym(sum_cb, sum_w);
+    int cast_cr = div_round_sym(sum_cr, sum_w);
+
+    if (cast_cb >= -1 && cast_cb <= 1 && cast_cr >= -1 && cast_cr <= 1) {
+        *out_corr_cb_q2 = 0;
+        *out_corr_cr_q2 = 0;
+        return;
+    }
+
+    /* Proportional neutralization (7/8 = 87.5%) bounded to +-20 Q2 (+-5 LUT steps) per axis */
+    int ccb = div_round_sym(-cast_cb * 7, 8);
+    int ccr = div_round_sym(-cast_cr * 7, 8);
+    ccb = clamp_i(ccb, -20, 20);
+    ccr = clamp_i(ccr, -20, 20);
+
+    /* Keep radial correction norm <= 24 Q2 (+-6 LUT steps) using integer scaling (Zero-FPU) */
+    int n2 = ccb * ccb + ccr * ccr;
+    if (n2 > 576) {
+        int lo = 1, hi = 2048;
+        while (lo + 1 < hi) {
+            int mid = (lo + hi) >> 1;
+            int scb = (ccb * mid) >> 10;
+            int scr = (ccr * mid) >> 10;
+            if (scb * scb + scr * scr <= 576) lo = mid; else hi = mid;
+        }
+        ccb = div_round_sym(ccb * lo, 1024);
+        ccr = div_round_sym(ccr * lo, 1024);
+    }
+    *out_corr_cb_q2 = ccb;
+    *out_corr_cr_q2 = ccr;
+}
+
+static void measure_hw_neutral_wb_q2(const u32 *raw_nodes,
+                                     const u8 *id_y, const u8 *id_cb, const u8 *id_cr,
+                                     int *out_corr_cb_q2, int *out_corr_cr_q2)
+{
+    int cb_err[9], cr_err[9]; for (volatile int k=0;k<9;k++) cb_err[k]=cr_err[k]=0;
+    for (u32 n = 0u; n < 729u; n++) {
+        if (id_cb[n] == 32u && id_cr[n] == 32u) {
+            int iy = clamp_i(((int)id_y[n] * 8 + 31) / 63, 0, 8);
+            u32 raw = raw_nodes[n];
+            int fcr = (int)((raw >> 16) & 63u);
+            int fcb = (int)((raw >> 22) & 63u);
+            cb_err[iy] = fcb * 4 - 128;
+            cr_err[iy] = fcr * 4 - 128;
+        }
+    }
+    compute_bounded_gray_corr_q2(cb_err, cr_err, out_corr_cb_q2, out_corr_cr_q2);
+}
+
+static void measure_lin_neutral_wb_q2(const u8 lin[729 * 3],
+                                      int *out_corr_cb_q2, int *out_corr_cr_q2)
+{
+    int cb_err[9], cr_err[9];
+    for (int iy = 0; iy < 9; iy++) {
+        const u8 *e = lin + ((iy * 9 + 4) * 9 + 4) * 3;
+        cb_err[iy] = (int)e[1] * 4 - 128;
+        cr_err[iy] = (int)e[2] * 4 - 128;
+    }
+    compute_bounded_gray_corr_q2(cb_err, cr_err, out_corr_cb_q2, out_corr_cr_q2);
 }
 
 void gx9_grade_build_hw_lut(const u32 *raw_nodes,
@@ -272,8 +370,13 @@ void gx9_grade_build_hw_lut(const u32 *raw_nodes,
     int g_sat  = clamp_i((int)r->saturation + (int)r->ft_saturation, -12, 12);
     int sw_wrm = hw_wb_offload ? 0 : (int)r->warmth;
     int sw_tnt = hw_wb_offload ? 0 : (int)r->tint;
+    int fwb_cb = 0, fwb_cr = 0;
+    if (!r->film_wb_off && str > 0) {
+        measure_hw_neutral_wb_q2(raw_nodes, id_y, id_cb, id_cr, &fwb_cb, &fwb_cr);
+    }
 
-    if (str == 100 && !crv_on && !hsl_on && g_sat == 0 && sw_wrm == 0 && sw_tnt == 0) {
+    if (!grading_active() && str == 100 && !crv_on && !hsl_on && g_sat == 0 &&
+        sw_wrm == 0 && sw_tnt == 0 && fwb_cb == 0 && fwb_cr == 0) {
         for (u32 n = 0u; n < 729u; n++) out_nodes[n] = raw_nodes[n];
         return;
     }
@@ -290,12 +393,20 @@ void gx9_grade_build_hw_lut(const u32 *raw_nodes,
         int iy  = (int)id_y[n];
         int icb = (int)id_cb[n];
         int icr = (int)id_cr[n];
-        int qp  = (int)dither_q[n];
+        int qp = dither_q ? dither_q[n] : (((iy+4)/8+2*((icr+4)/8)+3*((icb+4)/8))&3);
 
         /* 1. Strength blend (Q2: 0..252) */
         int yq  = ((iy  * (100 - str) + fy  * str) * 4 + 50) / 100;
         int cbq = ((icb * (100 - str) + fcb * str) * 4 + 50) / 100;
         int crq = ((icr * (100 - str) + fcr * str) * 4 + 50) / 100;
+
+        /* 1b. Bounded Film Auto-WB measured from active LUT's neutral-gray axis */
+        if (fwb_cb != 0 || fwb_cr != 0) {
+            int wf = (iy < 63 - iy) ? iy : (63 - iy);
+            if (wf > 12) wf = 12;
+            cbq = clamp_i(cbq + div_round_sym(fwb_cb * str * wf, 100 * 12), 0, 252);
+            crq = clamp_i(crq + div_round_sym(fwb_cr * str * wf, 100 * 12), 0, 252);
+        }
 
         apply_recipe_q2(r, crv_on, hsl_on, sat_mul, &yq, &cbq, &crq);
 
@@ -437,6 +548,7 @@ static void sample_lin_rgb(const u8 lin[729 * 3], int r, int g, int b,
 
 /* Continuous film-LUT + recipe evaluator (exact neutral centering + zero 9x9x9 coarse-grid HSL blur!) */
 static void sample_lin_rgb_recipe(const u8 lin[729 * 3], const gx9_recipe_t *r,
+                                  int fwb_cb_q2, int fwb_cr_q2,
                                   int ir_in, int ig_in, int ib_in,
                                   int *out_y8, int *out_cb_s, int *out_cr_s, u32 *out_rgba)
 {
@@ -457,6 +569,13 @@ static void sample_lin_rgb_recipe(const u8 lin[729 * 3], const gx9_recipe_t *r,
         yq  = (by8 * 252 + 127) / 255;
         cbq = clamp_i(128 + (bcb_s * 124) / 128, 0, 252);
         crq = clamp_i(128 + (bcr_s * 124) / 128, 0, 252);
+
+        if ((fwb_cb_q2 != 0 || fwb_cr_q2 != 0) && str > 0) {
+            int wf = (iy8 < 255 - iy8) ? iy8 : (255 - iy8);
+            if (wf > 48) wf = 48;
+            cbq = clamp_i(cbq + div_round_sym(fwb_cb_q2 * str * wf, 100 * 48), 0, 252);
+            crq = clamp_i(crq + div_round_sym(fwb_cr_q2 * str * wf, 100 * 48), 0, 252);
+        }
 
         int eff_sat = clamp_i((int)r->saturation + (int)r->ft_saturation, -12, 12);
         int sat_mul = 100 + eff_sat * 9;
@@ -516,6 +635,10 @@ void gx9_eval_vectorscope_live(const u32 *raw_hw_nodes, const gx9_recipe_t *r,
 {
     u8 lin[729 * 3];
     unpack_hw_to_lin(raw_hw_nodes, lin);
+    int fwb_cb = 0, fwb_cr = 0;
+    if (r && !r->film_wb_off && r->strength > 0u) {
+        measure_lin_neutral_wb_q2(lin, &fwb_cb, &fwb_cr);
+    }
 
     int r_mul = clamp_i(100 + wb_ab * 4, 45, 195);
     int b_mul = clamp_i(100 - wb_ab * 4, 45, 195);
@@ -531,7 +654,7 @@ void gx9_eval_vectorscope_live(const u32 *raw_hw_nodes, const gx9_recipe_t *r,
         int wb = clamp_i((sb * b_mul + 50) / 100, 0, 255);
 
         int dcb = 0, dcr = 0; u32 rgba = 0u;
-        sample_lin_rgb_recipe(lin, r, wr, wg, wb, (int *)0, &dcb, &dcr, &rgba);
+        sample_lin_rgb_recipe(lin, r, fwb_cb, fwb_cr, wr, wg, wb, (int *)0, &dcb, &dcr, &rgba);
 
         out_pts[i].src_cb = (i8)clamp_i(scb >> 1, -64, 63);
         out_pts[i].src_cr = (i8)clamp_i(scr >> 1, -64, 63);
@@ -571,8 +694,12 @@ void gx9_eval_colorchecker_live(const u32 *raw_hw_nodes, const gx9_recipe_t *r, 
 {
     u8 lin[729 * 3];
     unpack_hw_to_lin(raw_hw_nodes, lin);
+    int fwb_cb = 0, fwb_cr = 0;
+    if (r && !r->film_wb_off && r->strength > 0u) {
+        measure_lin_neutral_wb_q2(lin, &fwb_cb, &fwb_cr);
+    }
     for (u32 p = 0u; p < 24u; p++) {
-        sample_lin_rgb_recipe(lin, r, g_cc24_rgb[p][0], g_cc24_rgb[p][1], g_cc24_rgb[p][2],
+        sample_lin_rgb_recipe(lin, r, fwb_cb, fwb_cr, g_cc24_rgb[p][0], g_cc24_rgb[p][1], g_cc24_rgb[p][2],
                               (int *)0, (int *)0, (int *)0, &out_rgba[p]);
     }
 }

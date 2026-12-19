@@ -47,13 +47,12 @@ for fn in try fm.contentsOfDirectory(atPath: srcDir) where fn.hasSuffix(".c") ||
     }
 }
 
-// Extra chars used in large Font 2 headers/titles/buttons
-let f2ExtraStr = "个性化主题颜色胶片光晕管理重命名未发现文件已关闭卡"
-var f2Need = Set<UInt16>()
+// Include all gx9_ldr.c toast chars (从先找效有至默) + backup symbols so ZERO glyphs are ever missing in F0/F1/F2!
+let f2ExtraStr = "从先找效有至默°—↔上设（）：删并除"
 for sc in f2ExtraStr.unicodeScalars where sc.value >= 0x80 && sc.value <= 0xFFFF {
-    f2Need.insert(UInt16(sc.value))
     allUsed.insert(UInt16(sc.value))
 }
+var f2Need = allUsed
 
 let inData = try Data(contentsOf: URL(fileURLWithPath: inPath))
 guard rd32(inData, 0) == 0x4955564E, rd32(inData, 4) == 4 else {
@@ -181,8 +180,34 @@ func rasterGlyph(cp: UInt16, font: CTFont, lineH: Int, ascent: Int, size: CGFloa
     return GlyphRec(cp: cp, bx: bx, by: by, w: UInt8(gw), h: UInt8(gh), adv: adv, flags: 1, pixels: px)
 }
 
+func pack2Bit(from4Bit px4: Data, w: Int, h: Int) -> Data {
+    let rb4 = (w + 1) / 2
+    let rb2 = (w + 3) / 4
+    var out = Data()
+    out.reserveCapacity(rb2 * h)
+    for y in 0..<h {
+        let rowOff = y * rb4
+        for xb in 0..<rb2 {
+            var byte: UInt8 = 0
+            for k in 0..<4 {
+                let x = xb * 4 + k
+                var q2: UInt8 = 0
+                if x < w {
+                    let b4 = px4[rowOff + (x >> 1)]
+                    let q4 = (x & 1) == 0 ? (b4 >> 4) : (b4 & 15)
+                    q2 = (q4 >= 13) ? 3 : ((q4 >= 8) ? 2 : ((q4 >= 3) ? 1 : 0))
+                }
+                byte |= (q2 << (6 - k * 2))
+            }
+            out.append(byte)
+        }
+    }
+    return out
+}
+
 func rebuildFont(old: (lineH: UInt16, ascent: UInt16, glyphs: [UInt16: GlyphRec]),
-                 cjkFont: CTFont, size: CGFloat, keepSet: Set<UInt16>, addSet: Set<UInt16>, pruneUnused: Bool) -> Data {
+                 cjkFont: CTFont, size: CGFloat, keepSet: Set<UInt16>, addSet: Set<UInt16>,
+                 pruneUnused: Bool, force2Bit: Bool = false) -> Data {
     var map = old.glyphs
     if pruneUnused {
         for cp in Array(map.keys) {
@@ -204,7 +229,11 @@ func rebuildFont(old: (lineH: UInt16, ascent: UInt16, glyphs: [UInt16: GlyphRec]
     appU16(&out, UInt16(sortedCPs.count))
     appU16(&out, 2)
     for cp in sortedCPs {
-        let g = map[cp]!
+        var g = map[cp]!
+        if force2Bit && (g.flags & 1) != 0 && !g.pixels.isEmpty {
+            g.pixels = pack2Bit(from4Bit: g.pixels, w: Int(g.w), h: Int(g.h))
+            g.flags = 0
+        }
         let off: UInt32 = g.pixels.isEmpty ? 0 : UInt32(blob.count)
         appU32(&out, off)
         appU16(&out, g.cp)
@@ -215,27 +244,21 @@ func rebuildFont(old: (lineH: UInt16, ascent: UInt16, glyphs: [UInt16: GlyphRec]
     }
     out.append(blob)
     align4(&out)
-    print("  font lh=\(old.lineH): \(old.glyphs.count) -> \(sortedCPs.count) glyphs (+\(added) new), \(out.count) B")
+    print("  font lh=\(old.lineH): \(old.glyphs.count) -> \(sortedCPs.count) glyphs (+\(added) new, 2bit=\(force2Bit)), \(out.count) B")
     return out
 }
 
-let cjk0 = CTFontCreateWithName("PingFangSC-Medium" as CFString, 16.5, nil)
-let cjk1 = CTFontCreateWithName("PingFangSC-Semibold" as CFString, 20.5, nil)
 let cjk2 = CTFontCreateWithName("PingFangSC-Semibold" as CFString, 24.5, nil)
 
-let p0 = parseFont(inData, f0Off, f1Off)
-let p1 = parseFont(inData, f1Off, f2Off)
 let p2 = parseFont(inData, f2Off, badgeOff)
-
-let nf0 = rebuildFont(old: p0, cjkFont: cjk0, size: 16.5, keepSet: allUsed, addSet: allUsed, pruneUnused: true)
-let nf1 = rebuildFont(old: p1, cjkFont: cjk1, size: 20.5, keepSet: allUsed, addSet: allUsed, pruneUnused: true)
-let nf2 = rebuildFont(old: p2, cjkFont: cjk2, size: 24.5, keepSet: allUsed, addSet: f2Need,  pruneUnused: true)
+// Keep ONLY the largest font (F2, 24.5pt, FULL 4-bit AA, all 515 glyphs); delete F0 & F1 to free >100 KiB RAM!
+let nf2 = rebuildFont(old: p2, cjkFont: cjk2, size: 24.5, keepSet: allUsed, addSet: f2Need, pruneUnused: true, force2Bit: false)
 
 let hdrSize = 108
 var body = Data()
-let newF0 = UInt32(hdrSize + body.count); body.append(nf0); align4(&body)
-let newF1 = UInt32(hdrSize + body.count); body.append(nf1); align4(&body)
 let newF2 = UInt32(hdrSize + body.count); body.append(nf2); align4(&body)
+let newF0 = newF2
+let newF1 = newF2
 let newBadge = UInt32(hdrSize + body.count)
 let delta = Int(newBadge) - badgeOff
 body.append(tailData)
@@ -263,4 +286,4 @@ for idx in [6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 
 var outData = hdr
 outData.append(body)
 try outData.write(to: URL(fileURLWithPath: outPath))
-print("WROTE \(outPath): \(outData.count) B (cap 323584 B, diff \(Int(outData.count) - 323584) B)")
+print("WROTE \(outPath): \(outData.count) B (cap 221184 B, diff \(Int(outData.count) - 221184) B)")

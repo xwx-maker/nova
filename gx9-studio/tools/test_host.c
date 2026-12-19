@@ -193,6 +193,21 @@ static void test_grade_and_vscope(void)
         }
     }
     gx9_recipe_t r; gx9_recipe_reset(&r);
+    {
+        u32 tinted[729], off[729];
+        for(int n=0;n<729;n++) tinted[n]=raw[n]+(icb[n]<=60 ? 3u<<22 : 0u);
+        r.strength=100; r.film_wb_off=1;
+        gx9_grade_build_hw_lut(tinted,iy,icb,icr,dq,&r,1,off);
+        r.film_wb_off=0;
+        gx9_grade_build_hw_lut(tinted,iy,icb,icr,dq,&r,1,out);
+        int checked=0;
+        for(int n=0;n<729;n++) if(iy[n]==32 && icb[n]==32 && icr[n]==32){
+            if(((off[n]>>22)&63)!=35 || ((out[n]>>22)&63)>33 || ((out[n]>>22)&63)<31) __builtin_trap();
+            checked++;
+        }
+        if(checked!=1) __builtin_trap();
+        gx9_recipe_reset(&r);
+    }
     r.exposure = +3; r.contrast = +4; r.shadows = +3; r.highlights = -2;
     r.blacks = +2; r.whites = +1; r.saturation = +3; r.hsl_h[0] = +4;
     gx9_grade_build_hw_lut(raw, iy, icb, icr, dq, &r, 1, out);
@@ -406,6 +421,11 @@ static void test_live_controls(void)
     assert(gx9_qmenu_visible(12,10,0) && gx9_qmenu_visible(0,8,1));
     assert(!gx9_qmenu_visible(0,7,1));
     gx9_live_exif_t ex={0};
+    gx9_live_exif_t scene={.av_ok=1,.tv_ok=1,.av_apex256=0x200,.tv_apex256=0x581};
+    for(int k=-15;k<=15;k++) assert(gx9_scene_ev(0x289+k*256/3,0x4f7,&scene,99)==k);
+    assert(gx9_scene_ev(32767,0x4f7,&scene,99)==99);
+    assert(gx9_scene_ev(6000,0x4f7,&scene,99)==15);
+    assert(gx9_scene_ev(-4000,0x4f7,&scene,99)==-15);
     assert(gx9_manual_ev(512,1792,512,1536,&ex,0)==3);
     assert(gx9_manual_ev(512,1792,512,1877,&ex,0)==-1);
     assert(gx9_manual_ev(512,4096,512,0,&ex,0)==15);
@@ -693,6 +713,6 @@ int main(int argc, char **argv)
     test_live_controls();
     test_custom_hud();
     test_fn1_peek_bar();
-    printf("ALL v15.0 RC2 HOST TESTS PASSED!\n");
+    printf("ALL v15.1 HOST TESTS PASSED!\n");
     return 0;
 }

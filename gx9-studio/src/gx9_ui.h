@@ -11,7 +11,7 @@
 #include "gx9_groups.h"
 #include "gx9_post.h"
 
-#define UI_CLEAR_CHUNK 216u
+#define UI_CLEAR_CHUNK 72u
 #define UI_SCR_W       864u
 #define UI_SCR_H       480u
 #define UI_BAND_H       16u
@@ -39,7 +39,7 @@
 #define NOVAUI_MAGIC     0x4955564eu /* "NVUI" */
 #define NOVAUI_VER       4u
 #define NOVAUI_CAN_COUNT 13u
-#define NOVAUI_MAX_SZ    321536u     /* 314 KiB RAM ceiling for A:\NOVAUI.BIN v4 (Futura WM font + M43 crest + 13 canisters!) */
+#define NOVAUI_MAX_SZ    221184u     /* 216 KiB RAM ceiling for single-font 4-bit F2 NOVAUI.BIN v4 (frees >100 KiB RAM!) */
 
 enum {
     UI_PAGE_HOME      = 0u,  /* 大主菜单 */
@@ -53,6 +53,7 @@ enum {
     UI_PAGE_CAL       = 8u,  /* 屏显校色 */
     UI_PAGE_RENAME    = 9u,  /* 重命名自定义 LUT */
     UI_PAGE_LUT_MGR   = 10u, /* LUT 管理 */
+    UI_PAGE_STUDIO=12u, UI_PAGE_COLOR=13u,
     UI_PAGE_PERSONAL  = 11u, /* 个性化 (主题颜色/直出水印/水印编辑) */
 };
 
@@ -197,6 +198,7 @@ typedef struct {
     /* Per-page cursors */
     u32 home_focus;
     u32 ft_row;
+    u32 studio_row, fx_row;
     u32 adj_row;
     u32 adj_scroll;
     u32 hsl_band;
@@ -206,6 +208,7 @@ typedef struct {
     u32 wm_row;
     u32 wm_scroll;
     u8 logo;
+    u8 hud_level_on;      /* 1 = draw minimalist edge spirit level (default ON, persisted via reserved_ovl bit 0) */
     gx9_rename_t rename;
     gx9_cal_t cal;
     u32 tools_row;

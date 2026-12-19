@@ -37,6 +37,7 @@ tramps = [
     ("gx9_key_tramp",         0x041B5C2C),
     ("gx9_touch_tramp",       0x03F79462),
     ("gx9_hud_tramp",         0x047F9E0C),
+    ("gx9_vfmt_tramp",        0x048A621C),
     ("gx9_vis_tramp",         0x0407F9AA),
     ("gx9_lut_tramp",         0x0403F31E),
     ("gx9_isp_tramp",         0x0403F042),

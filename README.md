@@ -1,29 +1,30 @@
 <p align="center">
 
-## NOVA GX9 v15.1
+## NOVA GX9 v15.2
 
-**v15.1 仅提供升级包。首次安装所需的替换固件 `GX9__V15.bin` 请到 [v9.0 的 Assets](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v9.0#release-assets) 下载。** [v15.1 升级包与更新说明](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v15.1)
+**本页提供完整 SD 卡三件套（`GX9LDR.BIN`、`NOVAUI.BIN`、`NOVALUTS.BIN`）与一键运行包。首次全新安装所需的替换固件 `GX9__V15.bin` 请到 [v9.0 的 Assets](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v9.0#release-assets) 下载。** [v15.2 完整更新说明](gx9-studio/RELEASE_NOTES_v15.2.md) · [GitHub Releases](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v15.2)
 
-  <img alt="NOVA GX9 v15.0 — 实时 3D LUT、半透明胶卷预览、胶片光晕、LUT 管理与一键降维转换、屏显校色与 3:2 极简 HUD" src="docs/gx9-studio/images/v15_overview_collage.png" width="900">
+  <img alt="NOVA GX9 v15.2 — 实时 3D LUT、调色盘三向色轮、胶片光学质感、极简 HUD 四向水平仪、原厂水平仪无缝精修与单大字库重构" src="docs/gx9-studio/images/v15_overview_collage.png" width="900">
 </p>
 
-<h1 align="center">NOVA GX9 v15.0 — Panasonic LUMIX DC-GX9 实时 3D LUT、胶片光晕与 Studio 创作系统</h1>
+<h1 align="center">NOVA GX9 v15.2 — Panasonic LUMIX DC-GX9 实时 3D LUT、胶片光学质感与 Studio 创作系统</h1>
 
 <p align="center">
   <b>基于 <a href="https://github.com/frxncyyy/nova">frxncyyy/nova</a>（GX80/GX85）与 <a href="https://github.com/hoangphi01/novax9">hoangphi01/novax9</a>（DC-GX9 持久化引导）深度融合重构</b><br/>
-  <sub>取景长按 DISP 半透明胶卷预览 · 真实机内胶片光晕 · LUT 管理与 33→17/9 位机内一键转换 · 24 色屏显校色 · 3:2 极简 HUD & 压缩直方图 · 零拉伸 LUMIX/M43 直出水印</sub>
+  <sub>调色盘三向色轮 · 高光滚降/色彩密度/HDF柔化 · 极简 HUD 四向边缘水平仪 · 原厂水平仪 0 缝隙衔接 · 单大字库 4-bit AA 释放 101 KiB 内存</sub>
 </p>
 
 <p align="center">
   <img alt="Model: DC-GX9 / GX7 Mark III (MC282)" src="https://img.shields.io/badge/机型-DC--GX9%20%2F%20GX7%20Mark%20III%20(MC282)-d2ab52?style=flat-square">
   <img alt="Firmware: v1.5 (0x0151)" src="https://img.shields.io/badge/底包固件-v1.5%20(0x0151)-3fb950?style=flat-square">
-  <img alt="Release: NOVA GX9 v15.0" src="https://img.shields.io/badge/版本-NOVA%20GX9%20v15.0-f47e2c?style=flat-square">
+  <img alt="Release: NOVA GX9 v15.2" src="https://img.shields.io/badge/版本-NOVA%20GX9%20v15.2-f47e2c?style=flat-square">
   <img alt="UI: 简体中文 / English" src="https://img.shields.io/badge/界面-简体中文%20%2F%20English-8b72c4?style=flat-square">
   <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/许可-AGPL--3.0-c8625c?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="#v150-重磅更新说明">v15.0 重磅更新</a> ·
+  <a href="#v152-重磅更新说明">v15.2 重磅更新</a> ·
+  <a href="#v150-重磅更新说明">v15.0 基础架构</a> ·
   <a href="#v150-全新界面与功能展示">界面与功能展示</a> ·
   <a href="#核心功能亮点">核心功能</a> ·
   <a href="#文件下载与校验">文件下载与校验</a> ·
@@ -44,8 +45,25 @@
 
 ---
 
+<a id="v152-重磅更新说明"></a>
+## 〇、v15.2 重磅更新说明（相比 v15.1）
+
+完整版更新日志、对比表、验证记录与校验见 [gx9-studio/RELEASE_NOTES_v15.2.md](gx9-studio/RELEASE_NOTES_v15.2.md)。
+
+> [!IMPORTANT]
+> **从 v15.1 / v15.0 / v14.1 升级到 v15.2，必须同时替换 SD 卡根目录的 `GX9LDR.BIN` 与 `NOVAUI.BIN`（本仓库已完整提供 `GX9LDR.BIN`、`NOVAUI.BIN`、`NOVALUTS.BIN` 三个加载文件）**，然后**拔掉相机电池等待约 30 秒冷启动**。旧版 `GX9CFG.BIN` 100% 向后兼容。
+
+1. **全新「调色盘」& 达芬奇风格「三向色彩分级」色轮**：整合 8 通道 HSL 与全新阴影/中间调/高光三向色轮（BT.601 零浮点实时渲染），联动矢量示波器。
+2. **全新「质感」胶片光学引擎**：在应用浓度、胶片颗粒（新增 EV/ISO 动态联动）与胶片自动白平衡基础上，新增 **高光滚降 (0–9)**、**色彩密度 (-9~+9)**、**HDF 高光柔化 (0–9)**（纯 Y 通道零色偏光学柔焦）与 **仅色度降噪**开关。
+3. **全新「极简 HUD 边缘水平仪」& 四向横竖拍自适应**：无刻度极简边缘双轴水平仪（`±0.5°` 变绿、大号 `15×12` 圆点与空心环内圆等大），修复竖拍不旋转 BUG，自动适配横拍/倒置/左右竖拍四方向，并在「显示」设置新增独立开关。
+4. **原厂水平仪 0 缝隙无缝衔接**：精修 11 处指令补丁（240 组 ARM Unicorn 仿真通过），截短中段白线外端并拉长俯仰黄/绿线，4:3 与 16:9 横竖拍居中时 0 缝隙、0 重叠。
+5. **连拍防重入保护 & 原厂槽位双图标隐藏**：新增 `gx9_burst.h` 连拍保护与 `gx9_vfmt.h` 原厂 slot-90 双图标按需隐藏，继承 v15.1 M 档实时 EV 与 HUD 视觉优化。
+6. **单一大字库 4-bit AA 重构 + 彻底根治实机乱码 + 释放 101 KiB 内存**：删除小两号字库，仅保留最大号 24.5pt 4-bit AA 完整字库（515 字 0 缺字，`218,680 B`），移除「界面大小」选项；关闭 `-flto` 并将 16 KiB + 12 KiB 任务栈物理隔离至 `.bss` 顶部 `.stacks` 段，彻底消除实机页面标签乱码（`??`/空白），RAM 安全余量暴涨至 **88.1 KiB**。
+
+---
+
 <a id="v150-重磅更新说明"></a>
-## 一、v15.0 重磅更新说明（相比 v14.1）
+## 一、v15.0 基础架构更新说明（相比 v14.1）
 
 完整版更新日志、技术指标与对比见 [gx9-studio/RELEASE_NOTES_v15.0.md](gx9-studio/RELEASE_NOTES_v15.0.md)。
 
@@ -147,17 +165,17 @@
 ---
 
 <a id="文件下载与校验"></a>
-## 四、文件下载与校验（v15.0）
+## 四、文件下载与校验（v15.2）
 
-可直接在本仓库 [`gx9-studio/dist/`](gx9-studio/dist/) 或 **[GitHub Releases (nova-gx9-v15.0)](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v15.0)** 下载：
+可直接在本仓库 [`gx9-studio/dist/`](gx9-studio/dist/) 或 **[GitHub Releases (nova-gx9-v15.2)](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v15.2)** 下载（已完整包含 SD 卡全部三个加载文件）：
 
 | 文件 | 大小 | SHA-256 | 说明 |
 |---|---:|---|---|
-| [`GX9LDR.BIN`](gx9-studio/dist/GX9LDR.BIN) | 131,168 B | `955eb9f2b30f9068dfe060187d419b9a2764261bb1f815a16bb8be72eda1c321` | **必更** — NOVA GX9 v15.0 主程序 |
-| [`NOVAUI.BIN`](gx9-studio/dist/NOVAUI.BIN) | 320,612 B | `7c8bb4e1f03a546e0a585956f7546460e3cd4e4805e2f8129231466789e9fdb0` | **必更** — v15.0 中文字库/图标/胶卷罐/水印资源包 |
-| [`NOVALUTS.BIN`](gx9-studio/dist/NOVALUTS.BIN) | 721,120 B | `bd14acf9eec5be24b6e6ba1f49c0d7b253ea66fe0b229aa640fe01d9875343a8` | 精选胶卷 3D LUT 包 |
-| [`NOVAX9-Studio-v15.0-SDCard.zip`](gx9-studio/dist/NOVAX9-Studio-v15.0-SDCard.zip) | ~688 KB | `cbd0a433e825565ffa06c652d0e0e5df81146c5aa498639237858a5c9eb84a20` | 完整 SD 卡运行时打包（含以上 3 文件与 `LUTS/` 目录） |
-| `GX9__V15.bin` *(见 Releases)* | 26,214,912 B | `e74d9bc906cd3903207fbefec05dc2f759d2cf3f8c65ae8a55c831ad836cc918` | 首次全新安装用的修改版引导固件（仅需刷一次） |
+| [`GX9LDR.BIN`](gx9-studio/dist/GX9LDR.BIN) | 126,848 B | `ea3e5e41e1789e327d2c0422fd6e8a019b1c71b31d7807f84ae8a64a7043b555` | **必更** — NOVA GX9 v15.2 主程序（Zero-FPU，RAM 余量 88.1 KiB） |
+| [`NOVAUI.BIN`](gx9-studio/dist/NOVAUI.BIN) | 218,680 B | `bcd0232b94b720731108a8a5c8994b47c50ea2f1e0925d3881ae5b8a8c4dc8fc` | **必更** — v15.2 单一大字库 4-bit AA（515 字 0 缺字）+ 图标/胶卷罐/水印包 |
+| [`NOVALUTS.BIN`](gx9-studio/dist/NOVALUTS.BIN) | 721,120 B | `bd14acf9eec5be24b6e6ba1f49c0d7b253ea66fe0b229aa640fe01d9875343a8` | 精选胶卷 3D LUT 库（SD 卡三个加载文件之一） |
+| [`NOVAX9-Studio-v15.2-SDCard.zip`](gx9-studio/dist/NOVAX9-Studio-v15.2-SDCard.zip) | 632,674 B | `04ebab9e96800f3a5e141ab305e3f57102f5a890fb848017a6943710c0581341` | 完整 SD 卡运行时打包（含以上 3 个加载文件与 `LUTS/` 目录） |
+| `GX9__V15.bin` *(见 [v9.0 Releases](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v9.0#release-assets))* | 26,214,912 B | `e74d9bc906cd3903207fbefec05dc2f759d2cf3f8c65ae8a55c831ad836cc918` | 首次全新安装用的修改版引导固件（仅需刷一次） |
 
 ### 下载后校验命令（macOS / Linux）
 ```bash
@@ -169,14 +187,14 @@ shasum -a 256 -c SHA256SUMS.txt
 <a id="完整安装与操作指南"></a>
 ## 五、完整安装与操作指南
 
-### 情况 A：你已经刷过 `novax9` 引导固件（无需再刷机，30 秒升级到 v15.0！）
+### 情况 A：你已经刷过 `novax9` 引导固件（无需再刷机，30 秒升级到 v15.2！）
 
-1. 下载 [`NOVAX9-Studio-v15.0-SDCard.zip`](gx9-studio/dist/NOVAX9-Studio-v15.0-SDCard.zip)（或单独下载 **`GX9LDR.BIN`** 与 **`NOVAUI.BIN`**），将它们复制到 SD 卡根目录覆盖旧版（请先备份原有 `GX9LDR.BIN`、`NOVAUI.BIN` 和 `GX9CFG.BIN`）。
+1. 下载 [`NOVAX9-Studio-v15.2-SDCard.zip`](gx9-studio/dist/NOVAX9-Studio-v15.2-SDCard.zip)（或单独下载 **`GX9LDR.BIN`**、**`NOVAUI.BIN`**、**`NOVALUTS.BIN`**），将它们复制到 SD 卡根目录覆盖旧版（请先备份原有 `GX9LDR.BIN`、`NOVAUI.BIN` 和 `GX9CFG.BIN`）。
 2. *(macOS 用户强烈建议)* 清理隐藏文件并安全弹出：
    ```bash
    rm -f /Volumes/你的卡名/._* /Volumes/你的卡名/GX9BOOT.RUN && sync
    ```
-3. **关键：冷启动一次！** GX9 电源开关属于软关机，内存不会清空。更换后请**拔掉相机电池等待约 30 秒**，再装回电池与 SD 卡开机，新版 **NOVA GX9 v15.0** 即会自动加载。
+3. **关键：冷启动一次！** GX9 电源开关属于软关机，内存不会清空。更换后请**拔掉相机电池等待约 30 秒**，再装回电池与 SD 卡开机，新版 **NOVA GX9 v15.2** 即会自动加载。
 
 ---
 

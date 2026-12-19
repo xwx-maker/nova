@@ -13,6 +13,10 @@ typedef signed short i16;
 #define GX9_VSCOPE_PTS  30u
 #define GX9_CURVE_PTS   33u
 
+/* Per-film controls stored after the legacy config checksum. */
+enum { FX_ROLL, FX_DENSITY, FX_HDF, FX_DYNAMIC, FX_WHEEL, FX_CNR=10, FX_COUNT=11 };
+typedef struct { i8 value[FX_COUNT]; } gx9_effects_t;
+extern gx9_effects_t gx9_fx;
 typedef struct {
     u8  strength;        /* 0..100 step 5 (default 100) */
     i8  exposure;        /* -10..+10 (-2.0..+2.0 EV, step 0.2 EV) */

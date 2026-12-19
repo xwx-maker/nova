@@ -21,6 +21,19 @@ static inline int gx9_manual_ev(int ma, int mt, int ua, int ut,
     return v < -15 ? -15 : v > 15 ? 15 : v;
 }
 
+/* GX9 1.5 AE: 04001eee, 04001f86, 04001fb6 and 0400209a.
+ * Scene Bv + effective Sv - actual Av - actual Tv, APEX256.
+ * Validate on camera, especially Auto ISO. */
+static inline int gx9_scene_ev(int bv,int sv,const gx9_live_exif_t *ex,int fallback)
+{
+    if (bv < -4096 || bv > 6144 || sv < 512 || sv > 4096 ||
+        !ex->av_ok || !ex->tv_ok) return fallback;
+    if (!gx9_valid_pair(ex->av_apex256,ex->tv_apex256)) return fallback;
+    int d = bv + sv - ex->av_apex256 - ex->tv_apex256;
+    int v = (d * 3 + (d < 0 ? -128 : 128)) / 256;
+    return v < -15 ? -15 : v > 15 ? 15 : v;
+}
+
 static inline u8 gx9_flash_icon(u8 hw, u8 remap, u8 mode)
 {
     if (!(hw & 4u) || mode >= 6u) return HUD_FLASH_OFF;

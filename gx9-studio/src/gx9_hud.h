@@ -62,12 +62,16 @@ typedef struct {
     u8  iso_auto;       /* 1 = Auto ISO active */
     u8  preserve_fn;    /* 1 = keep x=800..863, y=200..439 transparent for Panasonic's 3 native Fn tabs */
     u8  fn_drawer_open; /* 1 = native Fn4..Fn8 / right touch drawer expanded -> yield x=708..863 across y=0..479! */
+    u8  level_ori;      /* EXIF orientation for HUD level: 1=land, 3=land180, 6=port CW, 8=port CCW */
     u32 shots_left;     /* remaining shots (9999 = "9999+") */
     char mode_str[4];   /* "A", "M", "S", "P", "C", "iA" */
     char af_str[6];     /* "AFS", "AFF", "AFC", "MF" */
     char wb_str[8];     /* "AWB", "AWBc", "DAY", "CLD", "SHD", "INC", "FLS", "WB1..4", "5200K", "10000K" */
     char film_name[28]; /* active film name (e.g., "Classic Chrome") */
     char clock_str[8];  /* "20:16" */
+    int level_valid;    /* 1 = draw minimalist edge spirit level, 0 = hidden */
+    int roll10;         /* tenths of a degree (e.g. +15 = +1.5 deg) */
+    int pitch10;        /* tenths of a degree (e.g. -10 = -1.0 deg) */
     gx9_live_exif_t exif;
 } gx9_hud_state_t;
 

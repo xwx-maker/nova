@@ -198,7 +198,7 @@ static void *(* const fw_memcpy)(void *d, const void *s, u32 n)    = (void *(*)(
 #define GX9_LENS_INFO_BASE      0x05f62888u           /* Live lens & AE limits struct (referenced @ 0x04002ea0) */
 #define GX9_LENS_PTR_ADDR       0x06291cd8u           /* Live attached lens block pointer (+0x08=u16 wide_mm, +0x0a=tele_mm; GX9DIAG7 verified!) */
 #define GX9_ACCEL_PTR_LIT       0x0492f358u           /* postboot1 "Accelerometer Data" literal */
-#define GX9_ACCEL_READ_FN       0x04030edcu           /* Real-HW verified 28-byte leaf: void read_accel(gx9_accel_rec_t *out) (+0=ori,+2=pitch10,+4=roll10) */
+#define GX9_ACCEL_READ_FN       0x04030edcu           /* Real-HW verified 28-byte leaf: void read_accel(gx9_accel_rec_t *out) (+0=ori,+2=roll10,+4=pitch10) */
 #define GX9_ACCEL_READ_PROLOG   0x497du               /* Verified first halfword of 0x04030edc (ldr r1, [pc, #500] @ 0x040310d4) */
 #define GX9_ACCEL_CALL_SITE     0x040ceb66u           /* Verified firmware call site "bl 0x04030ed8" (0xf762, 0xf9b7) */
 #define GX9_ORIENT_REC          0x062e7cacu           /* Firmware cached orientation struct (+0=portrait, +2=pitch10, +4=roll10, +0x1c=valid) */
@@ -295,6 +295,8 @@ static inline int gx9_st_plain_liveview(void) { return gx9_st_cam_mode() == 1 &&
 #define GX9_EGL_SWAP_BUFFERS    0x047f9ce6u           /* eglSwapBuffers (Thumb; callers 0x480a450, 0x4815cfa, 0x4815f4c) */
 #define GX9_HUD_SITE            0x047f9e0cu           /* Universal eglSwapBuffers present site: bl #0x0483dec6 (fires every OpenVG frame!) */
 #define GX9_HUD_SITE_ORIG       0xf85bf044u           /* Original 32-bit Thumb-2 opcode at GX9_HUD_SITE */
+#define GX9_VFMT_SITE           0x048a621cu           /* Slot-90 stock video format gate: movs r0, #0; nop before cmp r0, #1; beq 0x048a62cc */
+#define GX9_VFMT_SITE_ORIG      0xbf002000u           /* Original 32-bit Thumb-2 word at GX9_VFMT_SITE */
 #define GX9_EGL_PRESENT_FN      0x0483dec6u           /* Original eglSwapBuffers present helper called at GX9_HUD_SITE */
 #define GX9_EGL_GET_STATE       0x047f6d3eu           /* Returns global EGL state (0x07e67774 + 0x1c = 0x07e67790) */
 #define GX9_EGL_GLOBAL_STATE    0x07e67774u           /* Live verified: +0x24=0x30a1 (EGL_OPENVG_API), +0x44=SURF */

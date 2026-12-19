@@ -1,7 +1,7 @@
 /* GX9 G9-Class Film Grain Engine (Zero-FPU, no libc, ~6 KiB static work memory) */
 #include "gx9_grain.h"
 
-#define GRAIN_STRIP 512u
+#define GRAIN_STRIP 256u
 #define GRAIN_MAXW  6000u
 
 /* Calibrated subtle-to-rich organic 35mm film grain sigma per (cls, strength 0..2):
@@ -66,6 +66,24 @@ static void build_gauss_table(int sigma)
     }
 }
 
+static int grain_scale=100;
+void gx9_grain_exposure(int thirds, u32 iso, int enabled)
+{
+    int scale=100;
+    if(enabled) {
+        if(thirds>6) thirds=6;
+        if(thirds< -6) thirds=-6;
+        scale-=thirds*4;
+        /* Keep shadow texture, reduce synthetic grain over high ISO sensor noise. */
+        if(iso>=3200) scale-=24;
+        else if(iso>=1600) scale-=14;
+        else if(iso>=800) scale-=6;
+    }
+    if(scale!=grain_scale){
+        grain_scale=scale;
+        g_cur_sig=-1;
+    }
+}
 static void build_amp_table(void)
 {
     int k0 = g_knots[0], k1 = g_knots[1], k2 = g_knots[2], k3 = g_knots[3], k4 = g_knots[4];
@@ -76,7 +94,7 @@ static void build_amp_table(void)
         else if (i < 192u) v = k2 + ((k3 - k2) * (int)(i - 128u)) / 64;
         else if (i < 255u) v = k3 + ((k4 - k3) * (int)(i - 192u)) / 64;
         else               v = k4;
-        g_amp[i] = (u8)v;
+        g_amp[i] = (u8)((v*grain_scale+50)/100);
     }
 }
 

@@ -41,6 +41,8 @@ SECTIONS
         __bss_start = .;
         *(.bss*)
         *(COMMON)
+        . = ALIGN(8);
+        *(.stacks)
         . = ALIGN(4);
         __bss_end = .;
     }

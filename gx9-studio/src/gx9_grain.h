@@ -25,5 +25,6 @@ const char *gx9_grain_name(u32 level);
  * level: 1..3 = Small (fine 3x3 silver-halide), 4..6 = Large (2x2 organic cluster + bilinear).
  * cls: 0..5 (0=fine/small picture, 4=standard 20MP, 5=extra coarse).
  * Returns 0 on success, -1 on invalid params. */
+void gx9_grain_exposure(int thirds, u32 iso, int enabled);
 int gx9_grain_apply_band(const u8 *src, u8 *dst, u32 w, u32 h, u32 stride,
                          u32 level, u32 cls, u32 seed);

@@ -401,7 +401,8 @@ int main(int argc, char **argv)
     if (!gx9_ui_hit_test(&st, 300, 100, &hit) || hit.kind != UI_HIT_SHELF_TILE || hit.param != 0u) { fprintf(stderr, "Touch FAIL: 4x3 tile 0\n"); return 2; }
     st.page = UI_PAGE_INTERFACE;
     if (!gx9_ui_hit_test(&st, 450, 70, &hit) || hit.kind != UI_HIT_ROW || hit.param != 0u) { fprintf(stderr, "Touch FAIL: Display row 0 Language\n"); return 2; }
-    if (!gx9_ui_hit_test(&st, 450, 54 + 4 * 64 + 20, &hit) || hit.kind != UI_HIT_ROW || hit.param != 4u) { fprintf(stderr, "Touch FAIL: Display row 4 Minimal HUD\n"); return 2; }
+    if (!gx9_ui_hit_test(&st, 450, 54 + 3 * 64 + 20, &hit) || hit.kind != UI_HIT_ROW || hit.param != 3u) { fprintf(stderr, "Touch FAIL: Display row 3 Minimal HUD\n"); return 2; }
+    for(unsigned j=0;j<6;j++)assert(gx9_ui_hit_test(&st,790,54+j*64+24,&hit) && hit.kind==UI_HIT_ROW && hit.param==j);
     st.page = UI_PAGE_PERSONAL;
     if (!gx9_ui_hit_test(&st, 450, 54 + 2 * 98 + 20, &hit) || hit.kind != UI_HIT_ROW || hit.param != 2u) { fprintf(stderr, "Touch FAIL: Personal row 2 WM Editor\n"); return 2; }
     if (!gx9_ui_hit_test(&st, 18 + 48 + 3 * 74, 54 + 82 + 56, &hit) || hit.kind != UI_HIT_THEME_SWATCH || hit.param != 7u) { fprintf(stderr, "Touch FAIL: theme swatch 7\n"); return 2; }
@@ -465,6 +466,63 @@ int main(int argc, char **argv)
 
     render_hud_preview("out/v14_hud_normal.ppm", live_bg, &hst);
 
+    {
+        static u32 off[864*480],on[864*480];
+        gx9_hud_state_t test=hst;
+        for(int fn=0;fn<=1;fn++){
+            test.fn_drawer_open=fn;test.level_valid=0;test.level_ori=1;
+            gx9_hud_render_full(&test,off);
+            test.level_valid=1;
+            for(int t=-1800;t<=1800;t+=150){
+                test.roll10=t;test.pitch10=-t;
+                gx9_hud_render_full(&test,on);
+                int bottom=0,right=0;
+                for(int i=0;i<864*480;i++) if(off[i]!=on[i]){
+                    int x=i%864,y=i/864;
+                    if(x>=240&&x<=624&&y>=402&&y<=437)bottom++;
+                    else if(!fn&&x>=752&&x<=796&&y>=50&&y<=347)right++;
+                    else assert(0);
+                }
+                assert(bottom>100 && (fn?right==0:right>100));
+            }
+        }
+        /* Portrait CCW (ori=8): vertical roll bar on LCD left (x=58..98, y=68..412) + horizontal pitch bar on LCD bottom */
+        test.fn_drawer_open=0; test.level_valid=0; test.level_ori=8;
+        gx9_hud_render_full(&test,off);
+        test.level_valid=1; test.roll10=38; test.pitch10=-25;
+        gx9_hud_render_full(&test,on);
+        int p8_left=0, p8_bot=0;
+        for(int i=0;i<864*480;i++) if(off[i]!=on[i]){
+            int x=i%864,y=i/864;
+            if(x>=56&&x<=100&&y>=66&&y<=414) p8_left++;
+            else if(x>=240&&x<=624&&y>=402&&y<=437) p8_bot++;
+            else assert(0);
+        }
+        assert(p8_left>100 && p8_bot>100);
+        /* Portrait CW (ori=6): horizontal pitch bar on LCD top (y=40..76) + vertical roll bar on LCD right */
+        test.fn_drawer_open=0; test.level_valid=0; test.level_ori=6;
+        gx9_hud_render_full(&test,off);
+        test.level_valid=1; test.roll10=-38; test.pitch10=25;
+        gx9_hud_render_full(&test,on);
+        int p6_top=0, p6_right=0;
+        for(int i=0;i<864*480;i++) if(off[i]!=on[i]){
+            int x=i%864,y=i/864;
+            if(x>=240&&x<=624&&y>=40&&y<=76) p6_top++;
+            else if(x>=752&&x<=796&&y>=50&&y<=347) p6_right++;
+            else assert(0);
+        }
+        assert(p6_top>100 && p6_right>100);
+        puts("PASS level confines, portrait orientations (ori=6/8) and Fn drawer");
+    }
+    hst.level_valid=1; hst.level_ori=1;
+    render_hud_preview("out/level.ppm",live_bg,&hst);
+    hst.roll10=-38;hst.pitch10=23;
+    render_hud_preview("out/tilt.ppm",live_bg,&hst);
+    hst.level_ori=8; hst.roll10=45; hst.pitch10=-30;
+    render_hud_preview("out/level_port8.ppm",live_bg,&hst);
+    hst.level_ori=6; hst.roll10=-45; hst.pitch10=30;
+    render_hud_preview("out/level_port6.ppm",live_bg,&hst);
+    hst.level_valid=0; hst.level_ori=0;
     /* S mode: Shutter ONLY underline + AFC + RAW + 5200K + Flash AUTO + Center metering + +1.0 EV + Vignette -5 */
     hst.mode_kind = HUD_MODE_S; strcpy(hst.mode_str, "S");
     strcpy(hst.af_str, "AFC"); hst.is_mf = 0u;
@@ -479,6 +537,11 @@ int main(int argc, char **argv)
     hst.flash_mode = HUD_FLASH_ON; hst.meter_mode = HUD_METER_SPOT;
     hst.ev_thirds = 5; hst.bat_pct = 16u; hst.shots_left = 9999;
     render_hud_preview("out/v14_hud_M.ppm", live_bg, &hst);
+    for(int step=-6;step<=6;step++){
+        char name[48];snprintf(name,sizeof name,"out/meter_%02d.ppm",step+6);
+        hst.ev_thirds=step;
+        render_hud_preview(name,live_bg,&hst);
+    }
 
     /* Expanded native Fn4..Fn8 drawer auto-yield preview (right x=708..863 untouched, histogram shifts cleanly!) */
     static u32 live_bg_fn[UI_SCR_W * UI_SCR_H];
@@ -553,8 +616,8 @@ int main(int argc, char **argv)
         free(sy); free(sc); free(dy); free(dc);
     }
 
-    /* 3. UI Page: Display Settings (Brighter 8 Themes + Row 5 = 极简取景 HUD 开启 + Miniature 3:2 Preview!) */
-    st.page = UI_PAGE_INTERFACE; st.iface_row = 5u; st.iface_scroll = 1u;
+    /* 3. UI Page: Display Settings (6 rows without UI Scale; Row 4 = HUD 水平仪) */
+    st.page = UI_PAGE_INTERFACE; st.hud_level_on=1; st.iface_row = 4u; st.iface_scroll = 0u;
     st.prefs.lang = UI_LANG_CN; st.prefs.custom_hud_on = 1u;
     render_full(&st, "out/v11_ui_display_hud.ppm", NULL);
 
@@ -662,6 +725,26 @@ int main(int argc, char **argv)
         save_ppm_rgba("out/v15_3_cvt_progress.ppm", cvt_fb, UI_SCR_W, UI_SCR_H, NULL);
     }
 
-    printf("Rendered all v15.3 simulator previews successfully!\n");
+    st.peek=0;
+    st.page=UI_PAGE_HOME;
+    if(!gx9_ui_hit_test(&st,560,342,&hit)||hit.param!=UI_PAGE_ADJUST)return 12;
+    st.page=UI_PAGE_ADJUST;
+    if(!gx9_ui_hit_test(&st,560,72,&hit)||hit.kind!=UI_HIT_ROW||hit.param)return 13;
+    render_full(&st,"out/adjust.ppm",NULL);
+    st.page=UI_PAGE_FINETUNE;
+    for(int i=0;i<7;i++)if(!gx9_ui_hit_test(&st,620,70+i*46,&hit)||hit.param!=i||hit.kind!=(i<4?UI_HIT_SLIDER:UI_HIT_ROW))return 14;
+    st.page=UI_PAGE_COLOR;
+    for(int i=0;i<3;i++) if(!gx9_ui_hit_test(&st,152+280*i,230,&hit)||hit.param!=i)return 15;
+    st.page=UI_PAGE_STUDIO;
+    for(int i=0;i<2;i++) if(!gx9_ui_hit_test(&st,560,90+i*186,&hit)||hit.param!=i)return 16;
+    puts("PASS v15.3 touch controls");
+    render_full(&st,"out/studio.ppm",NULL);
+    st.page=UI_PAGE_COLOR;
+    gx9_fx.value[4]=5; gx9_fx.value[5]=-3; gx9_fx.value[8]=-4; gx9_fx.value[9]=3;
+    render_full(&st,"out/wheels.ppm",NULL);
+    st.page=UI_PAGE_FINETUNE;gx9_fx.value[FX_DYNAMIC]=1;gx9_fx.value[FX_CNR]=1;
+    gx9_fx.value[0]=5; gx9_fx.value[1]=3; gx9_fx.value[2]=4;
+    render_full(&st,"out/film.ppm",NULL);
+    printf("Rendered all v15.1 simulator previews successfully!\n");
     return 0;
 }

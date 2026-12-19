@@ -298,10 +298,18 @@ int gx9_isp_apply_chroma(u8 *image, int sat_pct)
     return 1;
 }
 
+#include "gx9_nr_probe.h"
+volatile u16 nr_live[160];
+volatile u32 nr_seq, nr_finished;
 void gx9_isp_before(u8 *image)
 {
     if (!image) return;
     g_isp.pushes++;
+    if(!nr_finished && (g_isp.pushes&3u)==1u){
+        nr_seq++;
+        nr_blocks(image,nr_live);
+        nr_seq++;
+    }
     if (!g_isp.enabled) {
         if (g_wb_was_active) {
             gx9_isp_apply_wb(image, 100, 100, 100);

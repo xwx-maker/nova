@@ -16,12 +16,21 @@ typedef struct { u16 offset, original, branch; } gx9_level_site_t;
 #define LEVEL_SKIP(site, original, dst) \
     { ((site)-GX9_LEVEL_START)/2u, (original), 0xe000u | (((dst)-(site)-4u)/2u) }
 static const gx9_level_site_t level_sites[] = {
-    LEVEL_SKIP(0x048a5120, 0xf02a, 0x048a5124),
-    LEVEL_SKIP(0x048a513c, 0xf02a, 0x048a5140),
-    LEVEL_SKIP(0x048a51c2, 0xf02a, 0x048a51c6),
-    LEVEL_SKIP(0x048a51e0, 0xf02a, 0x048a51e4),
-    LEVEL_SKIP(0x048a558a, 0x9803, 0x048a55e0),
-    LEVEL_SKIP(0x048a562e, 0x9802, 0x048a5696),
+    /* Wide-mode pitch inner half-gap 76->68 (half 34) so L=33/34 joins roll seamlessly in both 4:3 & 16:9. */
+    {(0x048a5012u - GX9_LEVEL_START) / 2u, 0x204cu, 0x2044u},
+    /* Portrait pitch white + yellow/green lines: extend outward (12->33 left, 12->34 right) to join roll at C-65/C+66 (C-67/C+68 wide). */
+    {(0x048a5114u - GX9_LEVEL_START) / 2u, 0x0b0cu, 0x0b21u},
+    LEVEL_SKIP(0x048a5120u, 0xf02au, 0x048a5124u),
+    {(0x048a5138u - GX9_LEVEL_START) / 2u, 0x070cu, 0x0722u},
+    LEVEL_SKIP(0x048a513cu, 0xf02au, 0x048a5140u),
+    /* Landscape pitch white + yellow/green lines: extend outward (12->33 left, 12->34 right) to join roll seamlessly. */
+    {(0x048a51aau - GX9_LEVEL_START) / 2u, 0x0b0cu, 0x0b21u},
+    LEVEL_SKIP(0x048a51c2u, 0xf02au, 0x048a51c6u),
+    {(0x048a51d4u - GX9_LEVEL_START) / 2u, 0x000cu, 0x0022u},
+    LEVEL_SKIP(0x048a51e0u, 0xf02au, 0x048a51e4u),
+    /* Skip dark arc background AND redundant outer white ticks (which previously protruded past roll inner ends). */
+    LEVEL_SKIP(0x048a558au, 0x9803u, 0x048a5624u),
+    LEVEL_SKIP(0x048a562eu, 0x9802u, 0x048a56ceu),
 };
 #undef LEVEL_SKIP
 #define LEVEL_COUNT (sizeof level_sites / sizeof level_sites[0])

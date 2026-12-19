@@ -165,6 +165,15 @@ gx9_cold_bootstrap:
 key_dispatch_fn:
     .word 0x041b4ee5            @ GX9_KEY_DISPATCH_FN | 1 (Thumb)
 
+    .global gx9_vfmt_tramp
+    .thumb_func
+gx9_vfmt_tramp:
+    @ Only r0 is replaced. The renderer saved LR before the original
+    @ MOVS/NOP, compares r0 immediately and pops PC on either path.
+    push {r1-r4, r12, lr}
+    bl gx9_hide_video_format
+    pop {r1-r4, r12, pc}
+
     .global gx9_icache_sync_smp
     .thumb_func
 gx9_icache_sync_smp:

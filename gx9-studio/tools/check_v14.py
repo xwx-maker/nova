@@ -14,10 +14,29 @@ for k,v in mac.items():
  n+=1
 print(n,'original site words match')
 data=P('out/NOVAUI.BIN').read_bytes()
-src=P('src/gx9_ui.c').read_text()
-chars=set(''.join(re.findall(r'"([^"\n]*)"',re.sub(r'/\*.*?\*/|//[^\n]*','',src,flags=re.S))))
-for off in struct.unpack_from('<II',data,12):
+assert len(data)<=221184,f'NOVAUI.BIN too large: {len(data)}'
+chars=set()
+for sf in sorted(P('src').glob('*.[ch]')):
+ raw=sf.read_text(errors='ignore');i=0;n=len(raw)
+ while i<n:
+  if raw[i:i+2]=='//':
+   j=raw.find('\n',i);i=n if j<0 else j+1
+  elif raw[i:i+2]=='/*':
+   j=raw.find('*/',i+2);i=n if j<0 else j+2
+  elif raw[i]=='"':
+   i+=1
+   while i<n and raw[i]!='"':
+    if raw[i]=='\\' and i+1<n: i+=2
+    else: chars.add(raw[i]);i+=1
+   i+=1
+  elif raw[i]=="'":
+   i+=1
+   while i<n and raw[i]!="'":
+    i+=2 if (raw[i]=='\\' and i+1<n) else 1
+   i+=1
+  else: i+=1
+for fi,off in enumerate(struct.unpack_from('<III',data,12)):
  n=struct.unpack_from('<H',data,off+4)[0]
  glyphs={chr(struct.unpack_from('<H',data,off+12+i*12)[0]) for i in range(n)}
  missing={c for c in chars if ord(c)>127}-glyphs
- print(n,'glyphs, missing:',len(missing));assert not missing
+ print(f'F{fi}:',n,'glyphs, missing:',missing);assert not missing
