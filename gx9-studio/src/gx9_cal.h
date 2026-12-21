@@ -1,15 +1,26 @@
 #pragma once
 #include "../sdk/gx9.h"
 #ifdef GX9_EXPERIMENT
-#define GX9_VERSION "v15.2"
+#define GX9_VERSION "v15.3"
 #else
-#define GX9_VERSION "v15.2 STD"
+#define GX9_VERSION "v15.3 STD"
 #endif
 #define CAL_ITEM_COUNT 15
 #define CAL_LIM        50
+#define CAL_PHOTO_MAX_W 240u
+#define CAL_PHOTO_MAX_H 240u
+#define CAL_PHOTO_MAX_Y 19200u
+#define CAL_PHOTO_MAX_C 9600u
+typedef struct {
+    u16 w, h, src_w, src_h;
+    u8  valid, orient, pad[2];
+    u32 seq;
+    u8  y[CAL_PHOTO_MAX_Y];
+    signed char c[CAL_PHOTO_MAX_C];
+} gx9_cal_photo_t;
 typedef struct {
     signed char v[CAL_ITEM_COUNT];
-    u8 row, scroll, patch, original, zoom, live;
+    u8 row, scroll, patch, original, zoom, live, photo;
     signed char initial[5], last[5];
 } gx9_cal_t;
 extern const u8 g_cc24_rgb[24][3];

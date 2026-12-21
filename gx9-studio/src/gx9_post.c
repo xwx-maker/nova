@@ -590,21 +590,26 @@ int gx9_post_render_gallery_band(const u8 *src_y_buf, const u8 *src_c_buf, u32 s
     return 1;
 }
 
-/* ---- 2. Rich Optical Radial Vignette (Zero-FPU, Smooth Photographic Lens Falloff + Chroma Rolloff!) ---- */
-void gx9_post_apply_vignette_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stride,
-                                 u32 band_y, u32 full_h, int vig)
+/* ---- 2. Rich Optical Radial Vignette + Cool Gray-Cyan Edge (Zero-FPU, Chroma Rolloff!) ---- */
+void gx9_post_apply_vignette_ex_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stride,
+                                     u32 band_y, u32 full_h, int vig, int cool_edge)
 {
-    if (!dy || vig == 0 || w < 16u || h == 0u || full_h < 16u) return;
+    if (!dy || (vig == 0 && cool_edge <= 0) || w < 16u || h == 0u || full_h < 16u) return;
     if (vig < -9) vig = -9;
     if (vig >  9) vig =  9;
+    if (cool_edge < 0) cool_edge = 0;
+    if (cool_edge > 9) cool_edge = 9;
 
     /* v11.0 Precision Q16 Photographic Optical Vignette (unmistakably visible on 20MP & matches Live View!):
      *   vig = -3 -> mid-edges ~ -24%, corners ~ -50% (classic Leica rangefinder lens falloff)
      *   vig = -6 -> mid-edges ~ -44%, corners ~ -78% (rich expressive film corner vignette)
      *   vig = -9 -> mid-edges ~ -64%, corners ~ -91% (dramatic Lomo/darkroom corner framing!)
-     *   vig = +1..+9 -> clean optical corner illumination lift (+15%..+65%) */
+     *   vig = +1..+9 -> clean optical corner illumination lift (+15%..+65%)
+     *   cool_edge = 1..9 -> radial desaturation + gray-cyan (+Cb, -Cr) shift at outer vignette edges */
     u16 gain_lut[256];
     u16 cgain_lut[256];
+    i8  cb_off_lut[256];
+    i8  cr_off_lut[256];
     for (u32 i = 0u; i < 256u; i++) {
         int t = (i > 12u) ? (int)(i - 12u) : 0; /* 0..243: starts silky falloff past inner 22% */
         int falloff = (t * (224 + (t * 32) / 243)) >> 8; /* smooth photographic r^2 lens curve: 0..243 */
@@ -615,7 +620,16 @@ void gx9_post_apply_vignette_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stri
         gain_lut[i] = (u16)g;
 
         int cg = 256;
-        if (g < 224) cg = 132 + ((g * 124) / 224);
+        if (vig < 0 && g < 224) cg = 132 + ((g * 124) / 224);
+        if (cool_edge > 0) {
+            int cool_q8 = (falloff * cool_edge * 256) / (243 * 9);
+            cg = (cg * (256 - ((cool_q8 * 96) >> 8)) + 128) >> 8;
+            cb_off_lut[i] = (i8)( (falloff * cool_edge * 10 + 1093) / (243 * 9));
+            cr_off_lut[i] = (i8)(-(falloff * cool_edge * 12 + 1093) / (243 * 9));
+        } else {
+            cb_off_lut[i] = 0;
+            cr_off_lut[i] = 0;
+        }
         cgain_lut[i] = (u16)cg;
     }
 
@@ -634,21 +648,23 @@ void gx9_post_apply_vignette_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stri
         u32 ny2 = (ny * ny) >> 7;
 
         u8 *p = dy + row * stride;
-        for (u32 x = 0u; x < w; x++) {
-            int dx_c = (int)x - cx;
-            if (dx_c < 0) dx_c = -dx_c;
-            u32 nx = ((u32)dx_c * inv_x_q16) >> 16;
-            if (nx > 140u) nx = 140u;
-            u32 r2 = ((nx * nx) >> 7) + ny2;
-            if (r2 > 255u) r2 = 255u;
-            u32 g = gain_lut[r2];
-            if (g != 256u) {
-                int v = ((int)p[x] * (int)g + 128) >> 8;
-                p[x] = (u8)(v > 255 ? 255 : v);
+        if (vig != 0) {
+            for (u32 x = 0u; x < w; x++) {
+                int dx_c = (int)x - cx;
+                if (dx_c < 0) dx_c = -dx_c;
+                u32 nx = ((u32)dx_c * inv_x_q16) >> 16;
+                if (nx > 140u) nx = 140u;
+                u32 r2 = ((nx * nx) >> 7) + ny2;
+                if (r2 > 255u) r2 = 255u;
+                u32 g = gain_lut[r2];
+                if (g != 256u) {
+                    int v = ((int)p[x] * (int)g + 128) >> 8;
+                    p[x] = (u8)(v > 255 ? 255 : v);
+                }
             }
         }
 
-        if (dc && vig < 0 && (fmt == 0u || ((row & 1u) == 0u))) {
+        if (dc && (vig < 0 || cool_edge > 0) && (fmt == 0u || ((row & 1u) == 0u))) {
             u8 *pc = dc + ((fmt == 0u) ? row : (row >> 1)) * stride;
             u32 w_even = w & ~1u;
             for (u32 x = 0u; x < w_even; x += 2u) {
@@ -659,9 +675,24 @@ void gx9_post_apply_vignette_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stri
                 u32 r2 = ((nx * nx) >> 7) + ny2;
                 if (r2 > 255u) r2 = 255u;
                 u32 cg = cgain_lut[r2];
-                if (cg != 256u) {
-                    int cb = ((int)(i8)pc[x]      * (int)cg) >> 8;
-                    int cr = ((int)(i8)pc[x + 1u] * (int)cg) >> 8;
+                int dcb = (int)cb_off_lut[r2];
+                int dcr = (int)cr_off_lut[r2];
+                if (cg != 256u || dcb != 0 || dcr != 0) {
+                    int cb = (int)(i8)pc[x];
+                    int cr = (int)(i8)pc[x + 1u];
+                    if (cg != 256u) {
+                        cb = (cb * (int)cg) >> 8;
+                        cr = (cr * (int)cg) >> 8;
+                    }
+                    if (dcb != 0 || dcr != 0) {
+                        int lum = (int)p[x];
+                        if (lum < 16) {
+                            dcb = (dcb * lum) >> 4;
+                            dcr = (dcr * lum) >> 4;
+                        }
+                        cb += dcb;
+                        cr += dcr;
+                    }
                     pc[x]      = (u8)clamp_i8(cb);
                     pc[x + 1u] = (u8)clamp_i8(cr);
                 }
@@ -670,10 +701,16 @@ void gx9_post_apply_vignette_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stri
     }
 }
 
+void gx9_post_apply_vignette_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stride,
+                                 u32 band_y, u32 full_h, int vig)
+{
+    gx9_post_apply_vignette_ex_yuv(dy, dc, fmt, w, h, stride, band_y, full_h, vig, 0);
+}
+
 void gx9_post_apply_vignette(u8 *dy, u32 w, u32 h, u32 stride,
                              u32 band_y, u32 full_h, int vig)
 {
-    gx9_post_apply_vignette_yuv(dy, (u8 *)0, 0u, w, h, stride, band_y, full_h, vig);
+    gx9_post_apply_vignette_ex_yuv(dy, (u8 *)0, 0u, w, h, stride, band_y, full_h, vig, 0);
 }
 
 /* ---- 2b. Cinema Film Halation (Zero-FPU, 2.6 KiB Ring Buffer, Fast Block-Skip!) ----

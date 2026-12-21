@@ -407,8 +407,17 @@ int main(int argc, char **argv)
     if (!gx9_ui_hit_test(&st, 450, 54 + 2 * 98 + 20, &hit) || hit.kind != UI_HIT_ROW || hit.param != 2u) { fprintf(stderr, "Touch FAIL: Personal row 2 WM Editor\n"); return 2; }
     if (!gx9_ui_hit_test(&st, 18 + 48 + 3 * 74, 54 + 82 + 56, &hit) || hit.kind != UI_HIT_THEME_SWATCH || hit.param != 7u) { fprintf(stderr, "Touch FAIL: theme swatch 7\n"); return 2; }
     st.page = UI_PAGE_TOOLS;
-    if (!gx9_ui_hit_test(&st, 500, 54 + 0 * 76 + 20, &hit) || hit.kind != UI_HIT_ROW || hit.param != 0u) { fprintf(stderr, "Touch FAIL: Tools row 0 LUT Manager\n"); return 2; }
-    if (!gx9_ui_hit_test(&st, 500, 54 + 4 * 76 + 20, &hit) || hit.kind != UI_HIT_ROW || hit.param != 4u) { fprintf(stderr, "Touch FAIL: Tools row 4 LCD Cal\n"); return 2; }
+    for(int j=0;j<4;j++)assert(gx9_ui_hit_test(&st,500,54+j*96+22,&hit)&&hit.kind==UI_HIT_ROW&&hit.param==j);
+    st.page=UI_PAGE_ASSIST;
+    for(int g=0;g<2;g++){
+     st.page=g?UI_PAGE_GRID:UI_PAGE_ASSIST;
+     for(int j=0;j<5;j++)assert(gx9_ui_hit_test(&st,500,54+j*78+22,&hit)&&hit.kind==UI_HIT_ROW&&hit.param==j);
+    }
+    st.page=UI_PAGE_HOME;
+    unsigned pages[]={UI_PAGE_FINETUNE,UI_PAGE_SHELF,UI_PAGE_PERSONAL,UI_PAGE_ASSIST,UI_PAGE_ADJUST,UI_PAGE_TOOLS};
+    for(int i=0;i<6;i++)assert(gx9_ui_hit_test(&st,398+i%3*182,145+i/3*196,&hit)&&hit.kind==UI_HIT_OPEN_PAGE&&hit.param==pages[i]);
+    st.page=UI_PAGE_FINETUNE;st.ft_scroll=2;
+    assert(gx9_ui_hit_test(&st,790,350,&hit)&&hit.param==8&&hit.kind==UI_HIT_ROW);st.ft_scroll=0;
     st.page=UI_PAGE_CAL;
     if (!gx9_ui_hit_test(&st,825,412,&hit)||hit.param!=5||hit.val_pct!=100)return 22;
     if (!gx9_ui_hit_test(&st,406,317,&hit)||hit.param!=23)return 23;
@@ -469,6 +478,23 @@ int main(int argc, char **argv)
     {
         static u32 off[864*480],on[864*480];
         gx9_hud_state_t test=hst;
+        int oris[]={1,3,6,8};static u32 tile[864*16];
+        for(int o=0;o<4;o++)for(int f=0;f<2;f++)for(int g=0;g<5;g++){
+            test.level_ori=oris[o];test.level_valid=1;test.hud_grid=g;test.fn_drawer_open=f;
+            test.roll10=90;test.pitch10=-140;gx9_hud_render_full(&test,off);
+            test.roll10=-90;test.pitch10=0;gx9_hud_render_full(&test,on);
+            u32 r[2][4];assert(gx9_hud_level_axis_rects(&test,r[0],r[1]));
+            for(int k=0;k<2;k++){
+              u32 x=r[k][0],y=r[k][1],w=r[k][2],h=r[k][3];
+              assert(w*h<=864*16&&x+w<=864&&y+h<=480);
+              gx9_hud_render_level_rect(&test,x,y,w,h,tile);
+              for(int j=0;j<h;j++)memcpy(off+(y+j)*864+x,tile+w*j,4*w);
+            }
+            for(int i=0;i<864*480;i++)if(off[i]!=on[i]){
+              fprintf(stderr,"axis mismatch ori=%d fn=%d grid=%d pos=%d,%d %x %x\n",oris[o],f,g,i%864,i/864,off[i],on[i]);return 66;
+            }
+        }
+        puts("PASS 40 HUD partial/full refresh comparisons");test=hst;
         for(int fn=0;fn<=1;fn++){
             test.fn_drawer_open=fn;test.level_valid=0;test.level_ori=1;
             gx9_hud_render_full(&test,off);
@@ -625,7 +651,7 @@ int main(int argc, char **argv)
     st.page = UI_PAGE_TOOLS; st.tools_row = 1u;
     render_full(&st, "out/v15tools.ppm", NULL);
     gx9_ui_hit_t ch;
-    assert(gx9_ui_hit_test(&st,570,391,&ch) && ch.kind==UI_HIT_ROW && ch.param==4);
+    assert(gx9_ui_hit_test(&st,570,391,&ch) && ch.kind==UI_HIT_ROW && ch.param==3);
     st.page=UI_PAGE_CAL;st.cal.row=3;st.cal.patch=1;
     assert(gx9_ui_hit_test(&st,400,300,&ch) && ch.kind==UI_HIT_ROW && ch.param==23);
     assert(gx9_ui_hit_test(&st,830,390,&ch) && ch.kind==UI_HIT_SLIDER && ch.param==5 && ch.val_pct==100);
@@ -694,7 +720,83 @@ int main(int argc, char **argv)
     /* 7. v15.1 Home (Split Shelf+Personal), Fine-Tune (w/ Grain+Halation+Strength), Personal, LUT Manager */
     st.page = UI_PAGE_HOME; st.home_focus = HOME_FOCUS_SHELF; st.prefs.lang = UI_LANG_CN;
     st.cube_count = 8u; st.cube_enabled_count = 6u; st.rec.halation = 4u;
+    gx9_fx.value[FX_DENSITY] = +3; gx9_fx.value[FX_HDF] = 2;
     render_full(&st, "out/v15_1_home.ppm", NULL);
+    /* RC3 Home EN + CN max-width stress test (centered desc + live params, zero overflow) */
+    st.prefs.lang = UI_LANG_EN;
+    render_full(&st, "out/v15_3_rc3_home_en.ppm", NULL);
+    {
+        gx9_ui_state_t mst = st;
+        i8 saved_den = gx9_fx.value[FX_DENSITY], saved_hdf = gx9_fx.value[FX_HDF], saved_dyn = gx9_fx.value[FX_DYNAMIC];
+        mst.prefs.lang = UI_LANG_CN;
+        mst.rec.strength = 100u; mst.rec.contrast = -9; mst.rec.grain_level = 6u; mst.rec.vignette = -9;
+        gx9_fx.value[FX_DENSITY] = -9; gx9_fx.value[FX_HDF] = 9; gx9_fx.value[FX_DYNAMIC] = 1;
+        render_full(&mst, "out/v15_3_rc3_home_max.ppm", NULL);
+        gx9_fx.value[FX_DENSITY] = saved_den; gx9_fx.value[FX_HDF] = saved_hdf; gx9_fx.value[FX_DYNAMIC] = saved_dyn;
+    }
+    st.prefs.lang = UI_LANG_CN;
+    st.page=UI_PAGE_GRID;st.hud_grid=1;st.grid_row=1;render_full(&st,"out/grid.ppm",NULL);st.page=UI_PAGE_ASSIST;st.hud_grid=1;st.hud_level_on=1;
+    render_full(&st,"out/assist.ppm",NULL);
+    st.page=UI_PAGE_TOOLS;st.tools_row=0;st.sd_free_mb=117125;st.sd_total_mb=119818;
+    render_full(&st,"out/system.ppm",NULL);
+    static u32 board[864*480],slice[CC_W*16];
+    for(int y=0;y<CC_H;y+=16){
+      unsigned h=CC_H-y>16?16:CC_H-y;
+      gx9_ctrl_render_slice(&st,3,y,h,256,slice);
+      for(int j=0;j<h;j++)memcpy(board+(CC_Y+y+j)*864+CC_X,slice+j*CC_W,CC_W*4);
+    }
+    save_ppm_rgba("out/cc.ppm",board,864,480,live_bg_clean);
+
+    /* RC3 Dual-Panel preview (Long-press DISP: Left Film Preview + Right Control Center simultaneously!) */
+    {
+        static u32 dual_fb[UI_SCR_W * UI_SCR_H];
+        static u32 pslice[PEEK_W * 16];
+        memcpy(dual_fb, board, sizeof(dual_fb));
+        gx9_ui_state_t pst = st;
+        pst.peek = 1u; pst.cat_name_en = "FUJI X-TRANS"; pst.pos_in_cat = 2u; pst.total_in_cat = 10u;
+        pst.peek_count = 7u; pst.peek_sel_vis = 1u;
+        pst.peek_names[0] = "Classic Chrome"; pst.peek_names[1] = "Classic Neg";
+        pst.peek_names[2] = "Eterna"; pst.peek_names[3] = "Velvia";
+        pst.peek_names[4] = "Provia"; pst.peek_names[5] = "Astia"; pst.peek_names[6] = "ProNeg Hi";
+        for (u32 sy = 0u; sy < PEEK_H; sy += 16u) {
+            u32 sh = (PEEK_H - sy < 16u) ? (PEEK_H - sy) : 16u;
+            gx9_ui_render_peek_slice_alpha(&pst, sy, sh, 256u, pslice);
+            for (u32 j = 0u; j < sh; j++) memcpy(dual_fb + (PEEK_Y + sy + j) * UI_SCR_W + PEEK_X, pslice + j * PEEK_W, PEEK_W * 4u);
+        }
+        save_ppm_rgba("out/v15_3_rc3_dual.ppm", dual_fb, UI_SCR_W, UI_SCR_H, live_bg_clean);
+
+        /* RC3 Mid-drag semi-transparent Left Film Preview (slide_left=110, alpha_q8=168) */
+        memset(dual_fb, 0, sizeof(dual_fb));
+        int px = (int)PEEK_X - 110;
+        u32 soff = (px < 0) ? (u32)(-px) : 0u;
+        u32 dx = (px < 0) ? 0u : (u32)px;
+        u32 vw = PEEK_W - soff;
+        for (u32 sy = 0u; sy < PEEK_H; sy += 16u) {
+            u32 sh = (PEEK_H - sy < 16u) ? (PEEK_H - sy) : 16u;
+            gx9_ui_render_peek_slice_alpha(&pst, sy, sh, 168u, pslice);
+            for (u32 j = 0u; j < sh; j++) memcpy(dual_fb + (PEEK_Y + sy + j) * UI_SCR_W + dx, pslice + j * PEEK_W + soff, vw * 4u);
+        }
+        save_ppm_rgba("out/v15_3_rc3_drag_mid.ppm", dual_fb, UI_SCR_W, UI_SCR_H, live_bg_clean);
+
+        /* RC3 Top-edge downward finger-following NOVA Home shade (reveal_h=240, y_slide=-240) */
+        memset(dual_fb, 0, sizeof(dual_fb));
+        gx9_ui_state_t hst2 = st;
+        hst2.page = UI_PAGE_HOME; hst2.peek = 0u;
+        u32 reveal_h = 240u;
+        static u32 sband[UI_SCR_W * UI_BAND_H];
+        for (u32 sy = 0u; sy < reveal_h; sy += UI_BAND_H) {
+            u32 sh = (reveal_h - sy < UI_BAND_H) ? (reveal_h - sy) : UI_BAND_H;
+            gx9_ui_render_rect(&hst2, 0u, sy, UI_SCR_W, sh, -(int)(UI_SCR_H - reveal_h), sband);
+            memcpy(dual_fb + sy * UI_SCR_W, sband, UI_SCR_W * sh * 4u);
+        }
+        for (u32 x = 0u; x < UI_SCR_W; x++) {
+            dual_fb[(reveal_h - 2u) * UI_SCR_W + x] = 0xf2c872ffu;
+            dual_fb[(reveal_h - 1u) * UI_SCR_W + x] = 0xf2c872ffu;
+        }
+        save_ppm_rgba("out/v15_3_rc3_top_shade.ppm", dual_fb, UI_SCR_W, UI_SCR_H, live_bg_clean);
+    }
+    st.page=UI_PAGE_FINETUNE;st.ft_scroll=4;st.ft_row=8;
+    render_full(&st,"out/edge.ppm",NULL);st.ft_scroll=0;
     st.page = UI_PAGE_FINETUNE; st.ft_row = 4u;
     render_full(&st, "out/v15_1_finetune.ppm", NULL);
     st.page = UI_PAGE_PERSONAL; st.personal_row = 0u;

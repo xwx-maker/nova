@@ -128,8 +128,12 @@ int gx9_post_render_gallery_band(const u8 *src_y, const u8 *src_c, u32 src_strid
                                  u32 band_y, u32 full_h, const gx9_wm_cfg_t *wm,
                                  const gx9_gallery_geom_t *geom);
 
-/* Apply rich optical radial vignette to a horizontal YUV strip [band_y .. band_y+h) of (w x full_h).
- * vig: -9..+9 (negative darkens corners with smooth lens falloff + natural chroma rolloff). */
+/* Apply rich optical radial vignette + optional cool gray-cyan edge tint to a horizontal
+ * YUV strip [band_y .. band_y+h) of (w x full_h).
+ * vig: -9..+9 (negative darkens corners with smooth lens falloff + natural chroma rolloff).
+ * cool_edge: 0..9 (tints vignette/frame edges cool gray-cyan; 0 = off). */
+void gx9_post_apply_vignette_ex_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stride,
+                                     u32 band_y, u32 full_h, int vig, int cool_edge);
 void gx9_post_apply_vignette_yuv(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stride,
                                  u32 band_y, u32 full_h, int vig);
 void gx9_post_apply_vignette(u8 *dy, u32 w, u32 h, u32 stride,

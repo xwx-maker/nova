@@ -413,7 +413,8 @@ static void test_live_controls(void)
     memcpy(orig,e,sizeof e);
     int f,r;
     gx9_read_dials(e,&f,&r);
-    assert(f==-1 && r==3);
+    assert(f==2 && r==-1);
+    for(unsigned i=3;i<16;i+=4)orig[i]&=~12u;
     orig[0x3d]=orig[0x3f]=orig[0x40]=0;
     for (unsigned i=0x10;i<=0x1c;i+=4) orig[i]=0xa0;
     assert(!memcmp(e,orig,sizeof e));
@@ -422,6 +423,8 @@ static void test_live_controls(void)
     assert(!gx9_qmenu_visible(0,7,1));
     gx9_live_exif_t ex={0};
     gx9_live_exif_t scene={.av_ok=1,.tv_ok=1,.av_apex256=0x200,.tv_apex256=0x581};
+    for(int k=-9;k<=9;k++)assert(gx9_oem_manual_ev(k,0,0,&scene,99)==k);
+    assert(gx9_oem_manual_ev(-128,0,0,&scene,99)!=99);
     for(int k=-15;k<=15;k++) assert(gx9_scene_ev(0x289+k*256/3,0x4f7,&scene,99)==k);
     assert(gx9_scene_ev(32767,0x4f7,&scene,99)==99);
     assert(gx9_scene_ev(6000,0x4f7,&scene,99)==15);

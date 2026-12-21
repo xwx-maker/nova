@@ -25,7 +25,9 @@ void gx9_hud_set_fonts(const u8 *f0, const u8 *f1, const u8 *f_wm)
 /* ---- 1. Clipping Band Canvas Primitives ---- */
 typedef struct {
     u32 *buf;
+    int  rx;
     int  ry;
+    int  rw;
     int  rh;
 } hud_cv_t;
 
@@ -57,26 +59,26 @@ static inline u32 hud_blend_over(u32 dst, u32 src)
 
 static inline void hud_put(const hud_cv_t *c, int x, int y, u32 col)
 {
-    if (x < 0 || x >= (int)HUD_W || y < c->ry || y >= c->ry + c->rh) return;
-    u32 *p = &c->buf[(u32)(y - c->ry) * HUD_W + (u32)x];
+    if (x < c->rx || x >= c->rx + c->rw || y < c->ry || y >= c->ry + c->rh) return;
+    u32 *p = &c->buf[(u32)(y - c->ry) * (u32)c->rw + (u32)(x - c->rx)];
     *p = hud_blend_over(*p, col);
 }
 
 static void hud_fill_rect(const hud_cv_t *c, int x, int y, int w, int h, u32 col)
 {
     if (w <= 0 || h <= 0) return;
-    int x0 = (x < 0) ? 0 : x;
+    int x0 = (x < c->rx) ? c->rx : x;
     int y0 = (y < c->ry) ? c->ry : y;
-    int x1 = (x + w > (int)HUD_W) ? (int)HUD_W : (x + w);
+    int x1 = (x + w > c->rx + c->rw) ? (c->rx + c->rw) : (x + w);
     int y1 = (y + h > c->ry + c->rh) ? (c->ry + c->rh) : (y + h);
     if (x0 >= x1 || y0 >= y1) return;
     u32 a = col & 0xffu;
     for (int yy = y0; yy < y1; yy++) {
-        u32 *row = c->buf + (u32)(yy - c->ry) * HUD_W;
+        u32 *row = c->buf + (u32)(yy - c->ry) * (u32)c->rw;
         if (a == 255u) {
-            for (int xx = x0; xx < x1; xx++) row[xx] = col;
+            for (int xx = x0; xx < x1; xx++) row[xx - c->rx] = col;
         } else {
-            for (int xx = x0; xx < x1; xx++) row[xx] = hud_blend_over(row[xx], col);
+            for (int xx = x0; xx < x1; xx++) row[xx - c->rx] = hud_blend_over(row[xx - c->rx], col);
         }
     }
 }
@@ -847,6 +849,101 @@ static void hud_draw_spirit_level(const hud_cv_t *c, const gx9_hud_state_t *st, 
     }
 }
 
+/* ---- 4g. Minimalist 4:3 Live View Composition Grids (Zero FPU, Band-Clipped, Fn-Yielding) ---- */
+static void hud_grid_hline(const hud_cv_t *c, const gx9_hud_state_t *st, int fn_open, int y, u32 col)
+{
+    if (y < c->ry || y >= c->ry + c->rh) return;
+    int x1 = fn_open ? (int)HUD_FN_OPEN_X0 :
+             ((st->preserve_fn && y >= (int)HUD_NATIVE_FN_Y0 && y < (int)HUD_NATIVE_FN_Y1) ? (int)HUD_NATIVE_FN_X0 : 816);
+    if (x1 > 48) hud_fill_rect(c, 48, y, x1 - 48, 1, col);
+}
+
+static void hud_grid_vline(const hud_cv_t *c, int fn_open, int x, u32 col)
+{
+    if (fn_open && x >= (int)HUD_FN_OPEN_X0) return;
+    int y1 = c->ry + c->rh;
+    if (y1 > 436) y1 = 436; /* Keep bottom floating exposure row clear */
+    if (c->ry < y1) hud_fill_rect(c, x, c->ry, 1, y1 - c->ry, col);
+}
+
+static void hud_draw_grid(const hud_cv_t *c, const gx9_hud_state_t *st, int fn_open)
+{
+    u8 mode = st->hud_grid;
+    if (mode == HUD_GRID_OFF || mode >= HUD_GRID_COUNT) return;
+    const u32 col = HUD_RGBA(252, 253, 255, 84);
+
+    if (mode == HUD_GRID_THIRDS) {
+        hud_grid_vline(c, fn_open, 304, col);
+        hud_grid_vline(c, fn_open, 560, col);
+        hud_grid_hline(c, st, fn_open, 160, col);
+        hud_grid_hline(c, st, fn_open, 320, col);
+    } else if (mode == HUD_GRID_GRID16) {
+        hud_grid_vline(c, fn_open, 240, col);
+        hud_grid_vline(c, fn_open, 432, col);
+        hud_grid_vline(c, fn_open, 624, col);
+        hud_grid_hline(c, st, fn_open, 120, col);
+        hud_grid_hline(c, st, fn_open, 240, col);
+        hud_grid_hline(c, st, fn_open, 360, col);
+    } else if (mode == HUD_GRID_GOLDEN) {
+        hud_grid_vline(c, fn_open, 341, col);
+        hud_grid_vline(c, fn_open, 523, col);
+        hud_grid_hline(c, st, fn_open, 183, col);
+        hud_grid_hline(c, st, fn_open, 297, col);
+    } else if (mode == HUD_GRID_DIAG) {
+        int y0 = c->ry;
+        int y1 = c->ry + c->rh;
+        if (y1 > 480) y1 = 480;
+        for (int yy = y0; yy < y1; yy++) {
+            int xmax = fn_open ? (int)HUD_FN_OPEN_X0 :
+                       ((st->preserve_fn && yy >= (int)HUD_NATIVE_FN_Y0 && yy < (int)HUD_NATIVE_FN_Y1) ? (int)HUD_NATIVE_FN_X0 : 816);
+            int dx = (yy * 767 + 239) / 479;
+            int xa = 48 + dx;
+            int xb = 815 - dx;
+            if (xa >= 48 && xa < xmax) hud_put(c, xa, yy, col);
+            if (xb != xa && xb >= 48 && xb < xmax) hud_put(c, xb, yy, col);
+        }
+    }
+}
+
+int gx9_hud_level_axis_rects(const gx9_hud_state_t *st, u32 roll_rect[4], u32 pitch_rect[4])
+{
+    for (u32 i = 0u; i < 4u; i++) {
+        if (roll_rect)  roll_rect[i]  = 0u;
+        if (pitch_rect) pitch_rect[i] = 0u;
+    }
+    if (!st || !st->level_valid) return 0;
+    int fn_open = (st->fn_drawer_open != 0u);
+    if (st->level_ori == 8u) {
+        if (roll_rect)  { roll_rect[0]  = 58u;  roll_rect[1]  = 69u;  roll_rect[2]  = 40u;  roll_rect[3]  = 343u; }
+        if (pitch_rect) { pitch_rect[0] = 244u; pitch_rect[1] = 404u; pitch_rect[2] = 376u; pitch_rect[3] = 33u;  }
+    } else if (st->level_ori == 6u) {
+        if (roll_rect && !fn_open) { roll_rect[0] = 754u; roll_rect[1] = 51u; roll_rect[2] = 40u; roll_rect[3] = 296u; }
+        if (pitch_rect) { pitch_rect[0] = 244u; pitch_rect[1] = 42u; pitch_rect[2] = 376u; pitch_rect[3] = 33u; }
+    } else {
+        if (roll_rect)  { roll_rect[0]  = 244u; roll_rect[1]  = 404u; roll_rect[2]  = 376u; roll_rect[3]  = 33u;  }
+        if (pitch_rect && !fn_open) { pitch_rect[0] = 754u; pitch_rect[1] = 51u; pitch_rect[2] = 40u; pitch_rect[3] = 296u; }
+    }
+    return 1;
+}
+
+void gx9_hud_render_level_rect(const gx9_hud_state_t *st, u32 rx, u32 ry, u32 rw, u32 rh, u32 *out_buf)
+{
+    if (!st || !out_buf || rw == 0u || rh == 0u) return;
+    u32 n_px = rw * rh;
+    for (u32 i = 0u; i < n_px; i++) out_buf[i] = 0u;
+
+    hud_cv_t cv;
+    cv.buf = out_buf;
+    cv.rx  = (int)rx;
+    cv.ry  = (int)ry;
+    cv.rw  = (int)rw;
+    cv.rh  = (int)rh;
+
+    int fn_open = (st->fn_drawer_open != 0u);
+    hud_draw_grid(&cv, st, fn_open);
+    hud_draw_spirit_level(&cv, st, fn_open);
+}
+
 /* ---- 7. Main Band Renderer for v12.0 Authentic Hardware-Bound 3:2 Minimalist HUD ---- */
 void gx9_hud_render_band(const gx9_hud_state_t *st, u32 ry, u32 rh, u32 *out_buf)
 {
@@ -856,7 +953,9 @@ void gx9_hud_render_band(const gx9_hud_state_t *st, u32 ry, u32 rh, u32 *out_buf
 
     hud_cv_t cv;
     cv.buf = out_buf;
+    cv.rx  = 0;
     cv.ry  = (int)ry;
+    cv.rw  = (int)HUD_W;
     cv.rh  = (int)rh;
 
     /* 0. Pure jet-black left/right 3:2 pillarboxes (48px each = 0..47 & 816..863; center 48..815 = 768px = exact 4:3 uncropped!)
@@ -872,6 +971,8 @@ void gx9_hud_render_band(const gx9_hud_state_t *st, u32 ry, u32 rh, u32 *out_buf
             for (u32 x = 816u; x < HUD_W; x++) row[x] = col_bar;
         }
     }
+
+    hud_draw_grid(&cv, st, fn_open);
 
     u32 c_orange = HUD_RGBA(244, 126,  44, 255); /* Hasselblad signature orange */
     u32 c_yellow = HUD_RGBA(250, 198,  52, 255); /* Active dial yellow underline */

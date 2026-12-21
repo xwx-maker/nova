@@ -44,9 +44,6 @@ static int lcd_begin(gx9_cal_t *c) {
         if (v < -5 || v > 5) return 0;
         c->initial[j] = c->last[j] = (signed char)v;
     }
-    cal_reset(c);
-    c->row = 0;
-    c->scroll = 0;
     c->live = 1;
     return 1;
 }
@@ -80,8 +77,9 @@ static int lcd_update(gx9_cal_t *c, int restore) {
     return 1;
 }
 static int lcd_control(gx9_cal_t *c, int toggle) {
-    if (toggle && !c->live) return lcd_begin(c);
-    return !c->live || lcd_update(c, toggle);
+    if (toggle) return !c->live || lcd_update(c, 1);
+    if (!c->live && !lcd_begin(c)) return 0;
+    return lcd_update(c, 0);
 }
 #else
 static int lcd_control(gx9_cal_t *c, int toggle) { (void)c; (void)toggle; return 1; }

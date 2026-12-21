@@ -46,6 +46,19 @@ enum {
     HUD_METER_SPOT   = 2
 };
 
+#ifndef GX9_GRID_DEFINED
+#define GX9_GRID_DEFINED
+#define HUD_GRID_OFF HUD_GRID_OFF
+enum {
+    HUD_GRID_OFF    = 0,
+    HUD_GRID_THIRDS = 1, /* 三分法 */
+    HUD_GRID_GRID16 = 2, /* 4x4 网格 */
+    HUD_GRID_DIAG   = 3, /* 对角线 */
+    HUD_GRID_GOLDEN = 4, /* 黄金分割 */
+    HUD_GRID_COUNT  = 5
+};
+#endif
+
 typedef struct {
     u8  lut_enabled;
     u8  wm_enabled;
@@ -63,6 +76,7 @@ typedef struct {
     u8  preserve_fn;    /* 1 = keep x=800..863, y=200..439 transparent for Panasonic's 3 native Fn tabs */
     u8  fn_drawer_open; /* 1 = native Fn4..Fn8 / right touch drawer expanded -> yield x=708..863 across y=0..479! */
     u8  level_ori;      /* EXIF orientation for HUD level: 1=land, 3=land180, 6=port CW, 8=port CCW */
+    u8  hud_grid;       /* HUD_GRID_* composition grid overlay */
     u32 shots_left;     /* remaining shots (9999 = "9999+") */
     char mode_str[4];   /* "A", "M", "S", "P", "C", "iA" */
     char af_str[6];     /* "AFS", "AFF", "AFC", "MF" */
@@ -80,6 +94,12 @@ void gx9_hud_set_fonts(const u8 *f0, const u8 *f1, const u8 *f_wm);
 
 /* Render one horizontal band [ry .. ry+rh) of the Custom 3:2 Minimalist HUD (864x480 RGBA8888) */
 void gx9_hud_render_band(const gx9_hud_state_t *st, u32 ry, u32 rh, u32 *out_buf);
+
+/* Render ONLY the spirit level (+ intersecting composition grid) inside [rx..rx+rw) x [ry..ry+rh) */
+void gx9_hud_render_level_rect(const gx9_hud_state_t *st, u32 rx, u32 ry, u32 rw, u32 rh, u32 *out_buf);
+
+/* Compute bounding {x, y, w, h} rects for roll and pitch spirit-level axes (w==0 when axis hidden) */
+int gx9_hud_level_axis_rects(const gx9_hud_state_t *st, u32 roll_rect[4], u32 pitch_rect[4]);
 
 /* Full-frame render convenience wrapper (used by host simulator & tests) */
 void gx9_hud_render_full(const gx9_hud_state_t *st, u32 *out_864x480);

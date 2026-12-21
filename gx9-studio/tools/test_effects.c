@@ -57,7 +57,7 @@ int main(void) {
  short a[8];int lo=500,hi=0,n=0;
  while(fread(a,sizeof a,1,f)){
   gx9_live_exif_t ex={.av_ok=1,.tv_ok=1,.av_apex256=a[4],.tv_apex256=a[5]};
-  int ev=gx9_scene_ev(a[0],a[3],&ex,99);assert(ev==a[6]);
+  int ev=gx9_scene_ev(a[3],a[0],&ex,99);assert(ev==a[6]);
   gx9_grain_exposure(ev,a[7],1);if(grain_scale<lo)lo=grain_scale;if(grain_scale>hi)hi=grain_scale;n++;
  }
  fclose(f);assert(n==16&&hi>lo);

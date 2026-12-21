@@ -21,17 +21,24 @@ static inline int gx9_manual_ev(int ma, int mt, int ua, int ut,
     return v < -15 ? -15 : v > 15 ? 15 : v;
 }
 
-/* GX9 1.5 AE: 04001eee, 04001f86, 04001fb6 and 0400209a.
- * Scene Bv + effective Sv - actual Av - actual Tv, APEX256.
- * Validate on camera, especially Auto ISO. */
+/* GX9 1.5 AE: 0x04000ff8->0x0400238e/0x04002108->0x041998c6 (AE+0xc0 = i8 1/3 EV meter).
+ * Scene Bv (AE+0x00) + Sv (AE+0x3c, rel ISO100, valid from -512..4096) - Av - Tv, APEX256. */
 static inline int gx9_scene_ev(int bv,int sv,const gx9_live_exif_t *ex,int fallback)
 {
-    if (bv < -4096 || bv > 6144 || sv < 512 || sv > 4096 ||
+    if (bv < -4096 || bv > 6144 || sv < -512 || sv > 4096 ||
         !ex->av_ok || !ex->tv_ok) return fallback;
     if (!gx9_valid_pair(ex->av_apex256,ex->tv_apex256)) return fallback;
     int d = bv + sv - ex->av_apex256 - ex->tv_apex256;
     int v = (d * 3 + (d < 0 ? -128 : 128)) / 256;
     return v < -15 ? -15 : v > 15 ? 15 : v;
+}
+
+static inline int gx9_oem_manual_ev(i8 oem_ev3, int bv, int sv,
+                                    const gx9_live_exif_t *ex, int fallback)
+{
+    if (oem_ev3 >= -9 && oem_ev3 <= 9)
+        return (int)oem_ev3;
+    return gx9_scene_ev(bv, sv, ex, fallback);
 }
 
 static inline u8 gx9_flash_icon(u8 hw, u8 remap, u8 mode)
@@ -49,8 +56,14 @@ static inline u8 gx9_meter_icon(u8 mode)
 
 static inline void gx9_read_dials(volatile u8 *evt, int *front, int *rear)
 {
-    *front = (i8)evt[0x3f];
-    *rear = (i8)evt[0x40] + (i8)evt[0x3d];
+    /* 0x041b51a2..51b6: independent signed deltas. Keep the two
+       channels that RC1 collapsed separate. Prefer a dedicated delta
+       over a duplicated legacy pulse, never add the two together. */
+    int primary=(i8)evt[0x3d], secondary=(i8)evt[0x3f], aux=(i8)evt[0x40];
+    *front = aux ? aux : primary;
+    *rear = secondary;
+    /* 0x041b5000 also reports 3d via button bank 26/27. */
+    if(primary)for(unsigned i=3;i<16;i+=4)evt[i]&=(u8)~0x0cu;
     evt[0x3d] = evt[0x3f] = evt[0x40] = 0;
     for (unsigned i = 0x10; i <= 0x1c; i += 4)
         evt[i] &= (u8)~GX9_K_DIAL_BANK_MASK;

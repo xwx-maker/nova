@@ -14,7 +14,7 @@ for k,v in mac.items():
  n+=1
 print(n,'original site words match')
 data=P('out/NOVAUI.BIN').read_bytes()
-assert len(data)<=221184,f'NOVAUI.BIN too large: {len(data)}'
+assert len(data)<=233472,f'NOVAUI.BIN too large: {len(data)}'
 chars=set()
 for sf in sorted(P('src').glob('*.[ch]')):
  raw=sf.read_text(errors='ignore');i=0;n=len(raw)

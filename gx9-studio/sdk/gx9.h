@@ -191,6 +191,8 @@ static void *(* const fw_memcpy)(void *d, const void *s, u32 n)    = (void *(*)(
 #define GX9_AE_LIVE_BASE        0x05f7db14u           /* Live AE struct referenced by TV formatter @ 0x04002eac */
 #define GX9_AE_TV_OFF           0x0010u               /* i16: Live Shutter APEX*256 (0x0581=1/50s, 0x0556=1/40s!) */
 #define GX9_AE_AV_OFF           0x0018u               /* i16: Live Aperture APEX*256 (0x0188=f/1.7, 0x0255=f/2.2!) */
+#define GX9_AE_SV_OFF           0x003cu               /* i16: Live ISO Sv APEX*256 rel ISO100 (999=ISO1600; GX9EV151.LOG) */
+#define GX9_AE_EV3_OFF          0x00c0u               /* i8: OEM M-mode live meter 1/3 EV (-9..+9; 0x04000ff8->0x0400238e->0x041998c6) */
 #define GX9_AE_ISO_OFF          0x00c4u               /* u32: formatted TV/shutter result; NOT ISO (static RE proof) */
 #define GX9_LIVE_ISO_ADDR       0x05f800b0u           /* u32: live ISO from AE ISO-table path (runtime verify pending) */
 #define GX9_REQ_ISO_OFF         0x008cu               /* u32: Exact captured photo ISO in req (400/500/640/1250!) */

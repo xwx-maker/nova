@@ -19,7 +19,7 @@ CFLAGS_SZ="$CFLAGS_BASE -Oz"
 CFLAGS_HOT="$CFLAGS_BASE -O2"
 LDFLAGS="-T $ROOT/src/novax9_ldr.ld -nostdlib -Wl,--gc-sections -Wl,-Map=$ROOT/out/GX9LDR.map"
 
-echo "[1/3] Compiling NOVAX9-Port v15.2 Live HUD for DC-GX9 v1.5..."
+echo "[1/3] Compiling NOVAX9-Port v15.3 Live HUD for DC-GX9 v1.5..."
 "$CC" $CFLAGS_HOT -c "$ROOT/src/gx9_grain.c" -o "$ROOT/out/gx9_grain.o"
 "$CC" $CFLAGS_SZ -c "$ROOT/src/gx9_post.c"  -o "$ROOT/out/gx9_post.o"
 "$CC" $CFLAGS_SZ -c "$ROOT/src/gx9_hud.c"   -o "$ROOT/out/gx9_hud.o"
