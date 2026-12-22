@@ -210,8 +210,9 @@ static inline u32 gx9_drag_snap_step(u32 cur, u32 target)
 }
 
 /* Interactive finger-following Live View edge gesture feeder (Task-14 non-blocking).
+ * fn_open!=0 disables GX9_GEST_RIGHT_EDGE completely so Panasonic's expanded Fn4/Fn5 buttons are NEVER intercepted.
  * Returns 1 if an active drag or release snap requires 50Hz rendering, sets *swallow_out=1 to hide from OEM FW. */
-static inline int gx9_drag_gest_feed(volatile gx9_drag_gest_t *d, u32 st, int x, int y, int *swallow_out)
+static inline int gx9_drag_gest_feed_ex(volatile gx9_drag_gest_t *d, u32 st, int x, int y, int fn_open, int *swallow_out)
 {
     *swallow_out = 0;
     if (st == 1u) {
@@ -222,12 +223,12 @@ static inline int gx9_drag_gest_feed(volatile gx9_drag_gest_t *d, u32 st, int x,
         d->vy = 0;
         d->prog = 0u;
         d->swallow_st = 0u;
-        if (x >= 780 && y <= 198) {
+        if (!fn_open && x >= 780 && y <= 198) {
             d->zone = GX9_GEST_RIGHT_EDGE;
             d->max_span = (u16)(UI_SCR_W - CC_X);
             d->swallow_st = 1u;
             *swallow_out = 1;
-        } else if (y <= 44 && x >= 60 && x <= 780) {
+        } else if (y <= 44 && x >= 60 && x < 780) {
             d->zone = GX9_GEST_TOP_EDGE;
             d->max_span = (u16)UI_SCR_H;
             d->swallow_st = 1u;
@@ -249,6 +250,14 @@ static inline int gx9_drag_gest_feed(volatile gx9_drag_gest_t *d, u32 st, int x,
     }
 
     if (d->active != 1u || d->zone == GX9_GEST_NONE) return 0;
+
+    if (fn_open && d->zone == GX9_GEST_RIGHT_EDGE && !d->started) {
+        d->active = 0u;
+        d->zone = GX9_GEST_NONE;
+        d->dirty = 0u;
+        d->swallow_st = 0u;
+        return 0;
+    }
 
     if (d->swallow_st || d->started) *swallow_out = 1;
 
@@ -347,6 +356,11 @@ static inline int gx9_drag_gest_feed(volatile gx9_drag_gest_t *d, u32 st, int x,
         return 1;
     }
     return 0;
+}
+
+static inline int gx9_drag_gest_feed(volatile gx9_drag_gest_t *d, u32 st, int x, int y, int *swallow_out)
+{
+    return gx9_drag_gest_feed_ex(d, st, x, y, 0, swallow_out);
 }
 
 static inline int gx9_ctrl_hit_test(int tx, int ty, gx9_ctrl_hit_t *out)

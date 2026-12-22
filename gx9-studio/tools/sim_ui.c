@@ -407,7 +407,7 @@ int main(int argc, char **argv)
     if (!gx9_ui_hit_test(&st, 450, 54 + 2 * 98 + 20, &hit) || hit.kind != UI_HIT_ROW || hit.param != 2u) { fprintf(stderr, "Touch FAIL: Personal row 2 WM Editor\n"); return 2; }
     if (!gx9_ui_hit_test(&st, 18 + 48 + 3 * 74, 54 + 82 + 56, &hit) || hit.kind != UI_HIT_THEME_SWATCH || hit.param != 7u) { fprintf(stderr, "Touch FAIL: theme swatch 7\n"); return 2; }
     st.page = UI_PAGE_TOOLS;
-    for(int j=0;j<4;j++)assert(gx9_ui_hit_test(&st,500,54+j*96+22,&hit)&&hit.kind==UI_HIT_ROW&&hit.param==j);
+    for(int j=0;j<5;j++)assert(gx9_ui_hit_test(&st,500,54+j*78+22,&hit)&&hit.kind==UI_HIT_ROW&&hit.param==j);
     st.page=UI_PAGE_ASSIST;
     for(int g=0;g<2;g++){
      st.page=g?UI_PAGE_GRID:UI_PAGE_ASSIST;
@@ -651,7 +651,7 @@ int main(int argc, char **argv)
     st.page = UI_PAGE_TOOLS; st.tools_row = 1u;
     render_full(&st, "out/v15tools.ppm", NULL);
     gx9_ui_hit_t ch;
-    assert(gx9_ui_hit_test(&st,570,391,&ch) && ch.kind==UI_HIT_ROW && ch.param==3);
+    assert(gx9_ui_hit_test(&st,570,391,&ch) && ch.kind==UI_HIT_ROW && ch.param==4);
     st.page=UI_PAGE_CAL;st.cal.row=3;st.cal.patch=1;
     assert(gx9_ui_hit_test(&st,400,300,&ch) && ch.kind==UI_HIT_ROW && ch.param==23);
     assert(gx9_ui_hit_test(&st,830,390,&ch) && ch.kind==UI_HIT_SLIDER && ch.param==5 && ch.val_pct==100);
@@ -738,7 +738,7 @@ int main(int argc, char **argv)
     st.page=UI_PAGE_GRID;st.hud_grid=1;st.grid_row=1;render_full(&st,"out/grid.ppm",NULL);st.page=UI_PAGE_ASSIST;st.hud_grid=1;st.hud_level_on=1;
     render_full(&st,"out/assist.ppm",NULL);
     st.page=UI_PAGE_TOOLS;st.tools_row=0;st.sd_free_mb=117125;st.sd_total_mb=119818;
-    render_full(&st,"out/system.ppm",NULL);
+    render_full(&st,"out/system.ppm",NULL);st.page=UI_PAGE_BIND;st.bind_map=3;render_full(&st,"out/bind.ppm",NULL);
     static u32 board[864*480],slice[CC_W*16];
     for(int y=0;y<CC_H;y+=16){
       unsigned h=CC_H-y>16?16:CC_H-y;

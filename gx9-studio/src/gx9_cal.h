@@ -1,9 +1,9 @@
 #pragma once
 #include "../sdk/gx9.h"
 #ifdef GX9_EXPERIMENT
-#define GX9_VERSION "v15.3"
+#define GX9_VERSION "v15.4"
 #else
-#define GX9_VERSION "v15.3 STD"
+#define GX9_VERSION "v15.4 STD"
 #endif
 #define CAL_ITEM_COUNT 15
 #define CAL_LIM        50

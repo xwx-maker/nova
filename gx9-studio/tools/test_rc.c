@@ -62,7 +62,23 @@ int main(){
 
  /* 6. Right Panasonic native Fn zone (y>=200): NEVER grabbed */
  d=(gx9_drag_gest_t){0};
- assert(!gx9_drag_gest_feed(&d,1,835,280,&block) && !block && d.active==0);
+ assert(!gx9_drag_gest_feed_ex(&d,1,835,280,0,&block) && !block && d.active==0);
+
+ /* 6b. Expanded native Fn drawer (fn_open=1): Fn4 (y=48) & Fn5 (y=140) NEVER intercepted; collapsed (fn_open=0) works */
+ d=(gx9_drag_gest_t){0};
+ assert(!gx9_drag_gest_feed_ex(&d,1,820,48,1,&block) && !block && d.active==0);
+ assert(!gx9_drag_gest_feed_ex(&d,2,820,48,1,&block) && !block && d.active==0);
+ assert(!gx9_drag_gest_feed_ex(&d,1,820,140,1,&block) && !block && d.active==0);
+ assert(!gx9_drag_gest_feed_ex(&d,3,740,140,1,&block) && !block && d.active==0);
+ /* Mid-deadzone transition fn_open 0->1 cancels untriggered right-edge grab cleanly */
+ d=(gx9_drag_gest_t){0};
+ gx9_drag_gest_feed_ex(&d,1,830,120,0,&block);assert(block && d.active==1 && !d.started);
+ assert(!gx9_drag_gest_feed_ex(&d,3,825,120,1,&block) && !block && d.active==0);
+ /* Collapsed Fn drawer (fn_open=0): right-edge swipe left still opens Control Center */
+ d=(gx9_drag_gest_t){0};
+ gx9_drag_gest_feed_ex(&d,1,835,130,0,&block);assert(block && d.zone==GX9_GEST_RIGHT_EDGE);
+ assert(gx9_drag_gest_feed_ex(&d,3,700,132,0,&block) && d.started && d.prog==135 && block);
+ assert(gx9_drag_gest_feed_ex(&d,2,700,132,0,&block) && d.active==2 && d.snap_open==1);
 
  /* 7. Top edge: downward shade finger follow + distance/velocity snap + snap step convergence */
  d=(gx9_drag_gest_t){0};

@@ -559,7 +559,7 @@ static void init_default_prefs(void)
 
     g_ui.logo=0;
     g_ui.hud_level_on = 1u;
-    g_ui.hud_grid = HUD_GRID_OFF;
+    g_ui.hud_grid = HUD_GRID_OFF;g_ui.bind_map=3;
     g_wm.enabled = 0u;
     g_wm.style   = WM_STYLE_WHITE_BAR;
     g_wm.pos     = WM_POS_BR;
@@ -809,25 +809,22 @@ void gx9_key_after(u8 *evt)
         return;
     }
 
-    if ((raw & ~prev_raw) & GX9_K_Q_MENU) {
-        g_hud_qmenu_tick = sys_ticks();
-        if (!g_hud_native_modal) {
-            g_hud_qmenu_req = 1u;
-            g_hud_native_modal = 1u;
-        } else {
-            g_hud_qmenu_req = 2u;
-        }
+    static u32 shortcut;
+    u32 edge_keys = raw & ~prev_raw;
+    if(edge_keys & GX9_K_Q_MENU){
+        g_hud_qmenu_tick=sys_ticks();
+        g_hud_qmenu_req=(g_hud_qmenu_req==1u||g_hud_native_modal)?2u:1u;
+        g_hud_native_modal=1u;
     }
-    if ((raw & ~prev_raw) & GX9_K_SHUTTER_HALF) {
-        g_hud_qmenu_req = 0u;
-        g_hud_native_modal = 0u;
+    if(edge_keys & (GX9_K_SHUTTER_HALF|GX9_K_SHUTTER_FULL|GX9_K_PLAY)){
+        g_hud_qmenu_req=0;g_hud_native_modal=0;
     }
     if (g_hud_native_modal) {
         if (hold_scans && !combo_fired) {
             replay_bits  = GX9_K_MENU;
             replay_scans = 8u;
         } else if (disp_hold_scans && !disp_combo_fired) {
-            replay_bits  = GX9_K_DISP;
+            replay_bits  = shortcut;
             replay_scans = 8u;
         }
         hold_scans       = 0u;
@@ -865,37 +862,22 @@ void gx9_key_after(u8 *evt)
         hold_scans  = 0u;
         combo_fired = 0u;
 
-        /* Long-press DISP in normal Live View (Stock or Custom HUD) -> simultaneously open Left Film Preview + Right Control Center! */
-        if (raw & GX9_K_DISP) {
-            if (!disp_combo_fired) {
-                disp_hold_scans++;
-                *held_p &= ~GX9_K_DISP;
-                *pres_p &= ~GX9_K_DISP;
-                *rel_p  &= ~GX9_K_DISP;
-                *rep_p  &= ~GX9_K_DISP;
-                if (disp_hold_scans >= HOLD_SCANS) {
-                    disp_combo_fired = 1u;
-                    disp_hold_scans  = 0u;
-                    g_ctrl.active    = 1u;
-                    g_ui.peek        = 1u;
-                    g_peek_from_lv   = 1u;
-                    wait_release     = 1u;
-                    wait_release_scans = 0u;
-                    q_push(EV_OPEN_DUAL);
-                }
-            } else {
-                *held_p &= ~GX9_K_DISP;
-                *pres_p &= ~GX9_K_DISP;
-                *rel_p  &= ~GX9_K_DISP;
-                *rep_p  &= ~GX9_K_DISP;
+        if(!disp_hold_scans && !disp_combo_fired)shortcut=((raw&GX9_K_DISP)&&(g_ui.bind_map&3u))?GX9_K_DISP:((raw&GX9_K_FN1)&&((g_ui.bind_map>>2)&3u))?GX9_K_FN1:((raw&GX9_K_AF_AE_LOCK)&&((g_ui.bind_map>>4)&3u))?GX9_K_AF_AE_LOCK:0u;
+        int action=shortcut?(g_ui.bind_map>>(shortcut==GX9_K_DISP?0:(shortcut==GX9_K_FN1?2:4)))&3:0;
+        if(shortcut && (raw & shortcut) && action && gx9_st_plain_liveview() && !(raw&(GX9_K_SHUTTER_HALF|GX9_K_SHUTTER_FULL))){
+            *held_p &= ~shortcut;*pres_p &= ~shortcut;*rel_p &= ~shortcut;*rep_p &= ~shortcut;
+            if(!disp_combo_fired && ++disp_hold_scans>=HOLD_SCANS){
+                disp_combo_fired=1;disp_hold_scans=0;
+                g_ctrl.active=action!=2;g_ldr.open=action==2;
+                g_ui.peek=g_peek_from_lv=action!=1;
+                wait_release=1;wait_release_scans=0;
+                q_push(action==1?EV_OPEN_CTRL:action==2?EV_OPEN_PEEK:EV_OPEN_DUAL);
             }
-        } else {
-            if (disp_hold_scans && !disp_combo_fired) {
-                replay_bits  = GX9_K_DISP;
-                replay_scans = 8u;
+        }else{
+            if(disp_hold_scans && !disp_combo_fired && !(raw&shortcut)){
+                replay_bits=shortcut;replay_scans=8u;*rel_p &= ~shortcut;
             }
-            disp_hold_scans  = 0u;
-            disp_combo_fired = 0u;
+            disp_hold_scans=disp_combo_fired=0;
         }
     }
 
@@ -920,6 +902,8 @@ static u32 g_touch_fw_down;
 static u32 g_touch_hold;
 static u16 g_touch_dbg[6];
 static u32 g_touch_dbg_ok;
+
+static u8 gx9_detect_native_fn_drawer_uc(u32 incoming_fb);
 
 int gx9_touch_after(int r, volatile void *t_ptr)
 {
@@ -980,8 +964,16 @@ int gx9_touch_after(int r, volatile void *t_ptr)
         }
         if (ox >= UI_SCR_W) ox = UI_SCR_W - 1u;
         if (oy >= UI_SCR_H) oy = UI_SCR_H - 1u;
+        int fn_open = (int)(g_hud_st.fn_drawer_open != 0u);
+        if (st == 1u && ox >= 760u && oy <= 210u && g_disp_cur.is_1to1) {
+            u32 front = (*(const volatile u32 *)GX9_VOU_DISP_GEOM) & ~0xf0000000u;
+            if (front == GX9_OSD0 || front == GX9_OSD1) {
+                fn_open |= (int)gx9_detect_native_fn_drawer_uc(front);
+                g_hud_st.fn_drawer_open = (u8)fn_open;
+            }
+        }
         int swallow = 0;
-        (void)gx9_drag_gest_feed(&g_drag, st, (int)ox, (int)oy, &swallow);
+        (void)gx9_drag_gest_feed_ex(&g_drag, st, (int)ox, (int)oy, fn_open, &swallow);
         if (swallow) {
             g_touch_hold = (st == 1u || st == 3u) ? 1u : 0u;
             return 0;
@@ -1286,7 +1278,7 @@ static int gx9_save_cfg_path(const char *path)
         g_tex_io = g_tex;
         g_tex_io.magic = TEX_CFG_MAGIC;
         g_tex_io.version = TEX_CFG_VER;
-        g_tex_io.pad[0] = g_tex_io.pad[1] = g_tex_io.pad[2] = 0u;
+        g_tex_io.pad[0]=0xa0u|(g_ui.bind_map&15u);g_tex_io.pad[1]=0x50u|((g_ui.bind_map>>4)&3u);g_tex_io.pad[2]=0;
         g_tex_io.checksum = tex_hash(&g_tex_io);
         if(nw==sizeof(*io) &&
            (fw_fwrite(&fx_io,sizeof(fx_io),fp)!=sizeof(fx_io) ||
@@ -1335,6 +1327,7 @@ static int gx9_load_cfg_path(const char *path)
         u32 act = (io->active_slot < MAX_LUTS) ? io->active_slot : 0u;
         for (u32 i = 0u; i < sizeof(g_tex); i++) ((u8 *)&g_tex)[i] = 0u;
         if (tex_nr == sizeof(g_tex_io)) {
+            g_ui.bind_map=(((g_tex_io.pad[0]&0xf0u)==0xa0u)?(g_tex_io.pad[0]&0x0fu):3u)|(((g_tex_io.pad[1]&0xf0u)==0x50u)?((g_tex_io.pad[1]&0x03u)<<4):0u);
             g_tex.roll        = (i8)clamp_i((int)g_tex_io.roll, 0, 9);
             g_tex.density     = (i8)clamp_i((int)g_tex_io.density, -9, 9);
             g_tex.hdf         = (i8)clamp_i((int)g_tex_io.hdf, 0, 9);
@@ -2356,7 +2349,7 @@ static u8 gx9_detect_qmenu_uc(u32 fb)
     if (fb != GX9_OSD0 && fb != GX9_OSD1) return 0u;
     u32 now = sys_ticks();
     u32 elapsed = now - g_hud_qmenu_tick;
-    if (g_hud_qmenu_req == 1u && elapsed < 300u) {
+    if (g_hud_qmenu_req == 1u || (g_hud_qmenu_req == 2u && elapsed < 250u)) {
         return 1u;
     }
     u32 hits[2] = { 0u, 0u };
@@ -2840,12 +2833,17 @@ void gx9_hud_before(void)
     if (g_ui_animating || (g_drag.active && g_drag.started)) return;
     if (gx9_st_ui_screen() != 0x1001) return;
 
-    /* Even in Stock HUD mode (custom_hud_on==0), run the <2us read-only Q.MENU detector so edge gestures & long-presses yield 100% to OEM Q.MENU! */
+    /* Even in Stock HUD mode (custom_hud_on==0), run the <2us read-only Q.MENU & Fn-drawer detectors
+     * so edge gestures & long-presses yield 100% to OEM Q.MENU and expanded Fn4/Fn5 buttons! */
     if (!g_ldr.open && !g_ctrl.active && !g_prefs.custom_hud_on) {
+        if(g_ui_draw_lock)return;
         gx9_get_disp_geom(&g_disp_cur);
         u32 front = (*(const volatile u32 *)GX9_VOU_DISP_GEOM) & ~0xf0000000u;
         u32 incoming = (front == GX9_OSD0) ? GX9_OSD1 : ((front == GX9_OSD1) ? GX9_OSD0 : 0u);
-        if (incoming != 0u) g_hud_native_modal = gx9_detect_qmenu_uc(incoming);
+        if (incoming != 0u) {
+            g_hud_native_modal = gx9_detect_qmenu_uc(incoming);
+            g_hud_st.fn_drawer_open = g_disp_cur.is_1to1 ? gx9_detect_native_fn_drawer_uc(incoming) : 0u;
+        }
         return;
     }
 
@@ -4421,6 +4419,7 @@ static void grid_set(u8 mode)
     g_cfg_wait_ticks = 0u;
 }
 
+static int recent_read(gx9_cal_photo_t *dest);
 static void assist_step(u32 row, int step)
 {
     (void)step;
@@ -4755,6 +4754,7 @@ static int gx9_handle_touch(int tx, int ty, int st, u32 *dirty_out, int *force_c
     }
     if (hit.kind == UI_HIT_BACK) {
         if (g_ui.page == UI_PAGE_WATERMARK) g_ui.page = UI_PAGE_PERSONAL;
+        else if(g_ui.page==UI_PAGE_BIND)g_ui.page=UI_PAGE_TOOLS;
         else if (g_ui.page == UI_PAGE_GRID) g_ui.page = UI_PAGE_ASSIST;
         else if (g_ui.page == UI_PAGE_INTERFACE) g_ui.page = UI_PAGE_TOOLS;
         else if(g_ui.page==UI_PAGE_COLOR||g_ui.page==UI_PAGE_HSL) g_ui.page=UI_PAGE_STUDIO;
@@ -5031,7 +5031,13 @@ static int gx9_handle_touch(int tx, int ty, int st, u32 *dirty_out, int *force_c
             g_cfg_dirty = 1u; g_cfg_wait_ticks = 0u;
             *dirty_out = DIRTY_FULL; return 1;
         }
+        if(g_ui.page==UI_PAGE_BIND && hit.param<3){
+            g_ui.bind_row=hit.param;int k=hit.param*2;
+            g_ui.bind_map=(g_ui.bind_map&~(3<<k))|((((g_ui.bind_map>>k)+1)&3)<<k);
+            g_cfg_dirty=1;g_cfg_wait_ticks=0;*dirty_out=DIRTY_FULL;return 1;
+        }
         if (g_ui.page == UI_PAGE_TOOLS) {
+            if(hit.param==4)g_ui.page=UI_PAGE_BIND;
             g_ui.tools_row = hit.param;
             if (hit.param == 0u) {
                 g_ui.page = UI_PAGE_INTERFACE;
@@ -6136,12 +6142,21 @@ static int gx9_ldr_step(void)
             }
 
         /* === Page 7: SYSTEM (系统: 显示 / LUT 管理 / 配置备份 / 临时关闭) === */
+        } else if(g_ui.page==UI_PAGE_BIND){
+            if(btn_del)g_ui.page=UI_PAGE_TOOLS;
+            else if(ud){int r=((int)g_ui.bind_row+ud)%3;if(r<0)r+=3;g_ui.bind_row=(u8)r;}
+            else if(adj||btn_set){
+                int k=g_ui.bind_row*2;
+                g_ui.bind_map=(g_ui.bind_map&~(3<<k))|((((g_ui.bind_map>>k)+(adj<0?3:1))&3)<<k);
+                g_cfg_dirty=1;g_cfg_wait_ticks=0;
+            }
+            if(btn_del||ud||adj||btn_set)dirty=DIRTY_FULL;
         } else if (g_ui.page == UI_PAGE_TOOLS) {
             if (btn_del) {
                 g_ui.page = UI_PAGE_HOME; dirty = DIRTY_FULL;
             } else {
                 if (ud != 0) {
-                    int nr = ((int)g_ui.tools_row + ud) % 4; if (nr < 0) nr += 4;
+                    int nr = ((int)g_ui.tools_row + ud) % 5; if (nr < 0) nr += 5;
                     g_ui.tools_row = (u32)nr;
                     dirty = DIRTY_FULL;
                 }
@@ -6152,7 +6167,7 @@ static int gx9_ldr_step(void)
                     dirty = DIRTY_FULL;
                 }
                 if (btn_set) {
-                    if (g_ui.tools_row == 0u) {
+                    if(g_ui.tools_row==4)g_ui.page=UI_PAGE_BIND;else if (g_ui.tools_row == 0u) {
                         g_ui.page = UI_PAGE_INTERFACE;
                     } else if (g_ui.tools_row == 1u) {
                         g_ui.page = UI_PAGE_LUT_MGR;
@@ -6338,22 +6353,22 @@ static int gx9_ldr_step(void)
         lmgr_save();
     }
 
-    /* One-shot tiny Eco-Sleep wake recovery telemetry log (A:\GX9WAKE.LOG) if a heal/resurrect fires */
+    /* One-shot tiny Eco-Sleep wake recovery telemetry log (A:\GX9WAKE.LOG) if a heal/resurrect fires.
+     * Uses a dedicated 256-byte local stack buffer — NEVER shares g_band_buf with HUD/UI rendering! */
     if (g_wake_log_pending && gx9_st_plain_liveview() && gx9_nova_fs_ok() && !gx9_st_card_protected()) {
         g_wake_log_pending = 0u;
-        lock_scratch();
-        char *buf = (char *)&g_band_buf[0][0];
-        char *p = buf, *end = buf + 1024;
+        char buf[256];
+        char *p = buf, *end = buf + sizeof(buf) - 1u;
         p = diag_puts(p, end, "GX9 WAKE RECOVERY LOG\nheals="); p = hex32(p, g_ldr.wake_heals);
         p = diag_puts(p, end, " resurrects="); p = hex32(p, g_ldr.wake_resurrects);
         p = diag_puts(p, end, " reason="); p = hex32(p, g_wake_last_reason);
         p = diag_puts(p, end, "\nprev_scr="); p = hex32(p, g_wake_last_screen);
         p = diag_puts(p, end, " dt_ms="); p = hex32(p, g_wake_last_dt);
         p = diag_puts(p, end, " tid="); p = hex32(p, g_ldr.task_id);
-        p = diag_puts(p, end, " scans="); p = hex32(p, g_ldr.scans); *p++ = '\n';
+        p = diag_puts(p, end, " scans="); p = hex32(p, g_ldr.scans);
+        if (p < end) *p++ = '\n';
         void *fp = fw_fopen(WAKE_LOG_SD, "w");
         if (fp) { g_ldr.heartbeat = 0u; fw_fwrite(buf, (u32)(p - buf), fp); fw_fclose(fp); }
-        unlock_scratch();
     }
 
     /* Flush compact multi-shot Auto-EXIF verification log (A:\GX9SHOT.LOG v5, ONLY in plain Live View!) */

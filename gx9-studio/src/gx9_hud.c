@@ -870,7 +870,7 @@ static void hud_draw_grid(const hud_cv_t *c, const gx9_hud_state_t *st, int fn_o
 {
     u8 mode = st->hud_grid;
     if (mode == HUD_GRID_OFF || mode >= HUD_GRID_COUNT) return;
-    const u32 col = HUD_RGBA(252, 253, 255, 84);
+    const u32 col = HUD_RGBA(252, 253, 255, 50);
 
     if (mode == HUD_GRID_THIRDS) {
         hud_grid_vline(c, fn_open, 304, col);

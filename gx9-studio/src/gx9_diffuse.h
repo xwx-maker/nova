@@ -82,8 +82,8 @@ static void gx9_hdf(u8 *y, u32 w, u32 h, u32 stride, int level, int continuation
     for (u32 gx = 0u; gx < gw; gx++) g_hdf_edge[gx] = g_hdf_grid[(gh - 1u) * gw + gx];
     g_hdf_edge_gw = (u8)gw;
 
-    /* 3. Bilinear upsample + screen-blend highlight bloom onto Y-plane */
-    u32 gain = (u32)level * 22u + 16u; /* 38..214 */
+    /* 3. Bilinear upsample + screen-blend highlight bloom onto Y-plane (+40% diffusion on levels 1..9) */
+    u32 gain = (((u32)level * 22u + 16u) * 7u + 2u) / 5u; /* 53..300 (+40% over 38..214) */
     u32 sx_q16 = (w > 1u && gw > 1u) ? (((gw - 1u) << 16) / (w - 1u)) : 0u;
     u32 sy_q16 = (h > 1u && gh > 1u) ? (((gh - 1u) << 16) / (h - 1u)) : 0u;
     u32 gy_q16 = 0u;
@@ -109,6 +109,7 @@ static void gx9_hdf(u8 *y, u32 w, u32 h, u32 stride, int level, int continuation
             u32 bl = ((b0 >> 8) * (256u - fy) + (b1 >> 8) * fy) >> 8;
             u32 v = dst[xx];
             u32 m = (bl * gain) >> 8;
+            if (m > 255u) m = 255u; /* Clamp screen factor <= 1.0 to prevent overflow at levels 8..9 */
             u32 add = (m * (255u - v)) >> 8;
             u32 nv = v + add;
             dst[xx] = (u8)((nv > 255u) ? 255u : nv);

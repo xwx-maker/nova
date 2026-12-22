@@ -56,7 +56,7 @@ enum {
     UI_PAGE_STUDIO=12u, UI_PAGE_COLOR=13u,
     UI_PAGE_PERSONAL  = 11u, /* 个性化 (主题颜色/直出水印/水印编辑) */
     UI_PAGE_ASSIST    = 14u, /* 拍摄辅助 (辅助模式/水平仪/构图线) */
-    UI_PAGE_GRID      = 15u, /* 构图线子菜单 (关闭/三分法/4x4网格/对角线/黄金分割) */
+    UI_PAGE_BIND=16u, UI_PAGE_GRID      = 15u, /* 构图线子菜单 (关闭/三分法/4x4网格/对角线/黄金分割) */
 };
 
 #define RENAME_KEYS "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- "
@@ -225,7 +225,7 @@ typedef struct {
     u32 wm_scroll;
     u8 logo;
     u8 hud_level_on;      /* 1 = draw minimalist edge spirit level (default ON, persisted via reserved_ovl bit 0) */
-    u8 hud_grid;          /* HUD_GRID_* composition grid overlay */
+    u8 bind_row,bind_map; u8 hud_grid;          /* HUD_GRID_* composition grid overlay */
     u8 cool_edge;         /* 0..9 cool gray-cyan edge tint for vignette (global texture setting) */
     gx9_rename_t rename;
     gx9_cal_t cal;

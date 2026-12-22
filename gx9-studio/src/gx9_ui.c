@@ -2229,8 +2229,8 @@ static void render_page_interface(cv_t *cv, const gx9_ui_state_t *st)
     fill_rrect(cv, lx + 18, ly + 256, lw - 36, 104, 10, C_WELL);
     stroke_rrect(cv, lx + 18, ly + 256, lw - 36, 104, 10, 1, C_BORDER);
     draw_text_wrap(cv, 0u, lx + 30, ly + 268, lw - 60, 24, 3,
-                   L(st, "长按 MENU 进入 NOVA 界面\n长按 DISP 进入胶卷预览",
-                         "Hold MENU: NOVA Home\nHold DISP: Film Preview"),
+                   L(st, "长按 MENU 进入 NOVA 界面\n系统 ▶ 按键绑定",
+                         "Hold MENU: NOVA Home\nSystem ▶ Shortcuts"),
                    C_TXT_SUB);
 
     /* Right Settings List (6 spacious 58px rows; Screen Color Cal moved here from System!) */
@@ -2285,7 +2285,7 @@ static const char * const g_grid_en[HUD_GRID_COUNT] = { "Off", "Thirds", "4x4 Gr
 
 static void draw_assist_grid_lines(cv_t *cv, int fx, int fy, int fw, int fh, u8 hud_grid)
 {
-    u32 gc = RGBA(248, 250, 254, 150);
+    u32 gc = RGBA(248, 250, 254, 90);
     if (hud_grid == HUD_GRID_THIRDS) {
         fill_rect(cv, fx + fw / 3, fy, 1, fh, gc);
         fill_rect(cv, fx + (fw * 2) / 3, fy, 1, fh, gc);
@@ -2383,7 +2383,7 @@ static void render_page_assist(cv_t *cv, const gx9_ui_state_t *st)
                                                    : g_grid_cn[st->hud_grid % HUD_GRID_COUNT], gb + 24);
             gp = append_str(gp, "  ▶", gb + 30);
             *gp = '\0';
-            draw_text_right(cv, f_sm, 828, y + (68 - font_lh(f_sm)) / 2, gb,
+            draw_text_right(cv, f_sm, 828, y + (58 - font_lh(f_sm)) / 2, gb,
                             (st->hud_grid != HUD_GRID_OFF || focus) ? cv->accent : C_TXT_SUB);
         }
     }
@@ -3116,6 +3116,23 @@ static void draw_sd_ring(cv_t *cv, const gx9_ui_state_t *st, int cx, int cy, u32
     }
 }
 
+static void render_bind(cv_t *cv,const gx9_ui_state_t *st){
+    draw_header(cv,st,L(st,"按键绑定","Shortcuts"),0);
+    static const char *const cn[]={"关闭","控制中心","胶卷预览","同时打开"};
+    static const char *const en[]={"Off","Control Center","Film Preview","Both"};
+    static const char *const kn[]={"长按 DISP","长按 Fn1","长按 AF/AE LOCK"};
+    static const char *const ke[]={"Hold DISP","Hold Fn1","Hold AF/AE LOCK"};
+    for(u32 i=0;i<3;i++){
+        int y=76+108*i,sel=st->bind_row==i;
+        fill_rrect(cv,64,y,736,88,12,sel?C_CARD_HI:C_CARD);
+        stroke_rrect(cv,64,y,736,88,12,sel?2:1,sel?cv->accent:C_BORDER);
+        draw_text(cv,2,92,y+24,L(st,kn[i],ke[i]),C_TXT);
+        int n=(st->bind_map>>(2*i))&3;
+        draw_text_right(cv,2,772,y+24,L(st,cn[n],en[n]),sel?cv->accent:C_TXT_SUB);
+    }
+    draw_nav_bar(cv,st,"↑↓",L(st,"选择","Select"),"←→",L(st,"切换","Change"),"SET",L(st,"切换","Change"),"DEL",L(st,"返回","Back"));
+}
+
 static void render_page_tools(cv_t *cv, const gx9_ui_state_t *st)
 {
     draw_header(cv, st, L(st, "系统", "System"), 0);
@@ -3144,13 +3161,13 @@ static void render_page_tools(cv_t *cv, const gx9_ui_state_t *st)
     }else draw_text_center(cv,1,mid,ly+299,lw-12,L(st,"未知","Unknown"),C_TXT_DIM);
 
     /* Right 4-Item System List (Row 0 = Display, LUT Manager, Config, Disable) */
-    int rx = 352, rw = 494, ry0 = 54, rh = 86, gap = 10;
-    static const char * const tl_cn[4] = { "显示", "LUT 管理", "配置备份", "临时关闭" };
-    static const char * const tl_en[4] = { "Display", "LUT Manager", "Config", "Disable" };
+    int rx = 352, rw = 494, ry0 = 54, rh = 68, gap = 10;
+    static const char * const tl_cn[5] = { "显示", "LUT 管理", "配置备份", "临时关闭","按键绑定" };
+    static const char * const tl_en[5] = { "Display", "LUT Manager", "Config", "Disable","Shortcuts" };
     static const char * const bak_cn[3] = { "备份", "恢复", "重置" };
     static const char * const bak_en[3] = { "Backup", "Restore", "Reset" };
 
-    for (u32 row = 0u; row < 4u; row++) {
+    for (u32 row = 0u; row < 5u; row++) {
         int y = ry0 + (int)row * (rh + gap);
         int foc = (st->tools_row == row);
         fill_rrect(cv, rx, y, rw, rh, 12, foc ? C_CARD_HI : C_CARD);
@@ -3174,6 +3191,7 @@ static void render_page_tools(cv_t *cv, const gx9_ui_state_t *st)
             draw_text_right(cv, f_md, rx + rw - 18, ty_c,
                             ui_is_en(st) ? bak_en[st->tools_bak_op % 3u] : bak_cn[st->tools_bak_op % 3u],
                             foc ? cv->accent : C_TXT_SUB);
+        } else if(row==4u){draw_text_right(cv,2,rx+rw-18,ty_c,"▶",cv->accent);
         } else {
             draw_text_right(cv, f_sm, rx + rw - 18, y + (rh - font_lh(f_sm)) / 2,
                             L(st, "SET 确认", "SET Confirm"), foc ? C_RED : C_TXT_SUB);
@@ -3620,10 +3638,14 @@ int gx9_ui_hit_test(const gx9_ui_state_t *st, int tx, int ty, gx9_ui_hit_t *out)
         }
         return 0;
     }
+    if(st->page==UI_PAGE_BIND){
+        for(u32 i=0;i<3;i++)if(in_rect(tx,ty,64,76+108*i,736,88)){out->kind=UI_HIT_ROW;out->param=i;return 1;}
+        return 0;
+    }
     if (st->page == UI_PAGE_TOOLS) {
-        for (u32 row = 0u; row < 4u; row++) {
-            int y = 54 + (int)row * 96;
-            if (in_rect(tx, ty, 352, y, 494, 86)) { out->kind = UI_HIT_ROW; out->param = row; return 1; }
+        for (u32 row = 0u; row < 5u; row++) {
+            int y = 54 + (int)row * 78;
+            if (in_rect(tx, ty, 352, y, 494, 68)) { out->kind = UI_HIT_ROW; out->param = row; return 1; }
         }
         return 0;
     }
@@ -3662,6 +3684,8 @@ void gx9_ui_render_rect(const gx9_ui_state_t *st, u32 rx, u32 ry, u32 rw, u32 rh
         case UI_PAGE_RENAME:    render_page_rename(&cv, st);    break;
         case UI_PAGE_LUT_MGR:   render_page_lut_mgr(&cv, st);   break;
         case UI_PAGE_CAL:       cal_page(&cv, st);              break;
+
+        case UI_PAGE_BIND: render_bind(&cv,st);break;
         case UI_PAGE_TOOLS:     render_page_tools(&cv, st);     break;
         default:                render_page_home(&cv, st);      break;
     }
