@@ -39,7 +39,7 @@
 #define NOVAUI_MAGIC     0x4955564eu /* "NVUI" */
 #define NOVAUI_VER       4u
 #define NOVAUI_CAN_COUNT 13u
-#define NOVAUI_MAX_SZ    233472u     /* 216 KiB RAM ceiling for single-font 4-bit F2 NOVAUI.BIN v4 (frees >100 KiB RAM!) */
+#define NOVAUI_MAX_SZ    224256u     /* 216 KiB RAM ceiling for single-font 4-bit F2 NOVAUI.BIN v4 (frees >100 KiB RAM!) */
 
 enum {
     UI_PAGE_HOME      = 0u,  /* 大主菜单 */

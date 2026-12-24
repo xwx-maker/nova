@@ -1,13 +1,13 @@
 <p align="center">
 
-## NOVA GX9 v15.4
+## NOVA GX9 v15.4.1
 
-**本页提供完整 SD 卡三件套（`GX9LDR.BIN`、`NOVAUI.BIN`、`NOVALUTS.BIN`）与一键运行包。首次全新安装所需的替换固件 `GX9__V15.bin` 请到 [v9.0 的 Assets](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v9.0#release-assets) 下载。** [v15.4 完整更新说明](gx9-studio/RELEASE_NOTES_v15.4.md) · [GitHub Releases](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v15.4)
+**本页提供完整 SD 卡三件套（`GX9LDR.BIN`、`NOVAUI.BIN`、`NOVALUTS.BIN`）与一键运行包。首次全新安装所需的替换固件 `GX9__V15.bin` 请到 [v9.0 的 Assets](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v9.0#release-assets) 下载。** [v15.4.1 完整更新说明](gx9-studio/RELEASE_NOTES_v15.4.1.md) · [GitHub Releases](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v15.4.1)
 
   <img alt="NOVA GX9 v15.3 — 极简控制中心与双面板同屏、三边跟手手势、全局质感+单卷调整、系统容量环、构图线与日版 GX7MK3 支持" src="docs/gx9-studio/images/v15_3_dual.png" width="900">
 </p>
 
-<h1 align="center">NOVA GX9 v15.4 — Panasonic LUMIX DC-GX9 / GX7MK3 实时 3D LUT、胶片光学质感与 Studio 创作系统</h1>
+<h1 align="center">NOVA GX9 v15.4.1 — Panasonic LUMIX DC-GX9 / GX7MK3 实时 3D LUT、胶片光学质感与 Studio 创作系统</h1>
 
 <p align="center">
   <b>基于 <a href="https://github.com/frxncyyy/nova">frxncyyy/nova</a>（GX80/GX85）与 <a href="https://github.com/hoangphi01/novax9">hoangphi01/novax9</a>（DC-GX9 持久化引导）深度融合重构</b><br/>
@@ -17,7 +17,7 @@
 <p align="center">
   <img alt="Model: DC-GX9 / DC-GX7MK3 (MC282)" src="https://img.shields.io/badge/机型-DC--GX9%20%2F%20DC--GX7MK3%20(MC282)-d2ab52?style=flat-square">
   <img alt="Firmware: v1.5 (0x0151)" src="https://img.shields.io/badge/底包固件-v1.5%20(0x0151)-3fb950?style=flat-square">
-  <img alt="Release: NOVA GX9 v15.4" src="https://img.shields.io/badge/版本-NOVA%20GX9%20v15.4-f47e2c?style=flat-square">
+  <img alt="Release: NOVA GX9 v15.4.1" src="https://img.shields.io/badge/版本-NOVA%20GX9%20v15.4.1-f47e2c?style=flat-square">
   <img alt="UI: 简体中文 / English" src="https://img.shields.io/badge/界面-简体中文%20%2F%20English-8b72c4?style=flat-square">
   <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/许可-AGPL--3.0-c8625c?style=flat-square">
 </p>
@@ -46,9 +46,9 @@
 ---
 
 <a id="v153-重磅更新说明"></a>
-## v15.4 更新说明
+## v15.4.1 更新说明
 
-新增 DISP、Fn1 和 AF/AE LOCK 长按绑定，调整原厂 Fn 触摸区和 Q 菜单的显示逻辑，降低构图线亮度，并将 HDF 各档扩散增益提高约 40%。[查看更新说明](gx9-studio/RELEASE_NOTES_v15.4.md) · [下载 SD 卡升级包](gx9-studio/dist/NOVAX9-Studio-v15.4-SDCard.zip)
+新增新年、圣诞和 Lumix叠加三款直出水印，横竖拍按短边统一尺寸。原有五款水印字号加大一档。[查看更新说明](gx9-studio/RELEASE_NOTES_v15.4.1.md) · [下载升级包](gx9-studio/dist/NOVAX9-Studio-v15.4.1-SDCard.zip)
 
 ## 〇、v15.3 重磅更新说明（相比 v15.2）
 
@@ -199,16 +199,16 @@
 ---
 
 <a id="文件下载与校验"></a>
-## 四、文件下载与校验（v15.4）
+## 四、文件下载与校验（v15.4.1）
 
-可直接在本仓库 [`gx9-studio/dist/`](gx9-studio/dist/) 或 **[GitHub Releases (nova-gx9-v15.4)](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v15.4)** 下载（已完整包含 SD 卡全部三个加载文件）：
+可直接在本仓库 [`gx9-studio/dist/`](gx9-studio/dist/) 或 **[GitHub Releases (nova-gx9-v15.4.1)](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v15.4.1)** 下载（已完整包含 SD 卡全部三个加载文件）：
 
 | 文件 | 大小 | SHA-256 | 说明 |
 |---|---:|---|---|
-| [`GX9LDR.BIN`](gx9-studio/dist/GX9LDR.BIN) | 148,328 B | `56b8670f422eddf27c9f322bf298b7a2e85809fe6911912068a4d3d9f612a75f` | v15.4 主程序 |
-| [`NOVAUI.BIN`](gx9-studio/dist/NOVAUI.BIN) | 219,808 B | `c6ecfb51e3cd3cd6ad8e8fb122149ba2cf3f4c58347c1fd7ae6a13dfcd40b5c7` | v15.4 字库与界面资源 |
+| [`GX9LDR.BIN`](gx9-studio/dist/GX9LDR.BIN) | 171,432 B | `34844b8e3ee44a93f8b279d451e89f055e7e2cf21d710b1a9702d9bd18c0cee9` | v15.4.1 主程序 |
+| [`NOVAUI.BIN`](gx9-studio/dist/NOVAUI.BIN) | 220,984 B | `9614bd1f4585ced6bea5b1b2749368b92bd9b676b6e189a4f5223a3c343cb71b` | v15.4.1 字库与界面资源 |
 | [`NOVALUTS.BIN`](gx9-studio/dist/NOVALUTS.BIN) | 721,120 B | `bd14acf9eec5be24b6e6ba1f49c0d7b253ea66fe0b229aa640fe01d9875343a8` | 内置胶卷库，与 v15.3 相同 |
-| [`NOVAX9-Studio-v15.4-SDCard.zip`](gx9-studio/dist/NOVAX9-Studio-v15.4-SDCard.zip) | 650,245 B | `c2f2414b3e3b2170b7bc6f0155c706072fd0aa44a63f96887258b5eae0725b87` | SD 卡升级包，包含上述三个文件 |
+| [`NOVAX9-Studio-v15.4.1-SDCard.zip`](gx9-studio/dist/NOVAX9-Studio-v15.4.1-SDCard.zip) | 665,516 B | `9f0085259e2159f36d16afd7eb3f3861244ad87d2ade33e10f7c647576477449` | SD 卡升级包，包含上述三个文件 |
 | `GX9__V15.bin` *(见 [v9.0 Releases](https://github.com/xwx-maker/nova/releases/tag/nova-gx9-v9.0#release-assets))* | 26,214,912 B | `e74d9bc906cd3903207fbefec05dc2f759d2cf3f8c65ae8a55c831ad836cc918` | 首次全新安装用的修改版引导固件（仅需刷一次） |
 
 ### 下载后校验命令（macOS / Linux）
@@ -221,14 +221,14 @@ shasum -a 256 -c SHA256SUMS.txt
 <a id="完整安装与操作指南"></a>
 ## 五、完整安装与操作指南
 
-### 情况 A：你已经刷过 `novax9` 引导固件（无需再刷机，30 秒升级到 v15.4！）
+### 情况 A：你已经刷过 `novax9` 引导固件（无需再刷机，30 秒升级到 v15.4.1！）
 
-1. 下载 [`NOVAX9-Studio-v15.4-SDCard.zip`](gx9-studio/dist/NOVAX9-Studio-v15.4-SDCard.zip)（或单独下载 **`GX9LDR.BIN`**、**`NOVAUI.BIN`**、**`NOVALUTS.BIN`**），将它们复制到 SD 卡根目录覆盖旧版（请先备份原有 `GX9LDR.BIN`、`NOVAUI.BIN` 和 `GX9CFG.BIN`）。
+1. 下载 [`NOVAX9-Studio-v15.4.1-SDCard.zip`](gx9-studio/dist/NOVAX9-Studio-v15.4.1-SDCard.zip)（或单独下载 **`GX9LDR.BIN`**、**`NOVAUI.BIN`**、**`NOVALUTS.BIN`**），将它们复制到 SD 卡根目录覆盖旧版（请先备份原有 `GX9LDR.BIN`、`NOVAUI.BIN` 和 `GX9CFG.BIN`）。
 2. *(macOS 用户强烈建议)* 清理隐藏文件并安全弹出：
    ```bash
    rm -f /Volumes/你的卡名/._* /Volumes/你的卡名/GX9BOOT.RUN && sync
    ```
-3. **关键：冷启动一次！** GX9 电源开关属于软关机，内存不会清空。更换后请**拔掉相机电池等待约 30 秒**，再装回电池与 SD 卡开机，新版 **NOVA GX9 v15.4** 即会自动加载。
+3. **关键：冷启动一次！** GX9 电源开关属于软关机，内存不会清空。更换后请**拔掉相机电池等待约 30 秒**，再装回电池与 SD 卡开机，新版 **NOVA GX9 v15.4.1** 即会自动加载。
 
 ---
 

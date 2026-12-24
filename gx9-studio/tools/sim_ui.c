@@ -607,7 +607,35 @@ int main(int argc, char **argv)
     wm_hassy.pos=WM_POS_BL;
     sim_jpeg_photo_orient("out/v15lumix.ppm",&wm_hassy,0,"",WM_ORIENT_LANDSCAPE);
     sim_jpeg_photo_orient("out/v15portrait.ppm",&wm_hassy,0,"",WM_ORIENT_PORTRAIT_CCW);
+    for(int k=5;k<8;k++){
+        gx9_wm_cfg_t m=wm_hassy;m.style=k;m.size=1;
+        char path[64];
+        for(int j=0;j<3;j++){
+            snprintf(path,sizeof path,"out/mark%d-%d.ppm",k,j);
+            sim_jpeg_photo_orient(path,&m,0,"",j==0?0:j==1?WM_ORIENT_PORTRAIT_CW:WM_ORIENT_PORTRAIT_CCW);
+        }
+    }
     wm_hassy.pos=WM_POS_BR;
+    {
+        static u8 raster[1200*900],reference[450*360];
+        gx9_live_exif_t ex={597,1366,640,2000,1,1,1,1};
+        for(int k=5;k<8;k++)for(int sz=0;sz<3;sz++)for(int j=0;j<3;j++){
+            gx9_wm_cfg_t m=wm_hassy;m.style=k;m.size=sz;
+            memset(raster,80,sizeof raster);
+            int ori=j==0?0:j==1?WM_ORIENT_PORTRAIT_CW:WM_ORIENT_PORTRAIT_CCW;
+            for(int y=0;y<900;y+=100)gx9_post_apply_watermark_orient(raster+y*1200,0,0,1200,100,1200,y,900,&m,0,"","",&ex,ori);
+            int ink=0;
+            for(int y=0;y<360;y++)for(int x=0;x<450;x++){
+                int u=(j?450:600)-225+x,v=(j?1200:900)-360+y;
+                int pos=j==0?v*1200+u:j==1?(899-u)*1200+v:u*1200+1199-v;
+                if(!j)reference[y*450+x]=raster[pos];
+                if(reference[y*450+x]!=raster[pos]){fprintf(stderr,"mismatch %d %d %d %d %d %d %d\n",k,sz,j,x,y,reference[y*450+x],raster[pos]);exit(1);}
+                ink+=raster[pos]!=80;
+            }
+            assert(ink>100);
+        }
+        puts("PASS all 27 stamp combinations, pixel-identical after rotation");
+    }
     /* Explicit 2-band (two_band_sym=1) circle & grid aspect-ratio proof (exact real-camera 20MP band split!) */
     {
         u32 cw = 1200u, ch = 900u, half = ch >> 1;

@@ -21,7 +21,7 @@ enum {
     WM_STYLE_DARK_BAR    = 2u, /* 暗黑极简 (无裁切黑框 + 松下金点) */
     WM_STYLE_CORNER      = 3u, /* 极简透明角标 */
     WM_STYLE_DATE        = 4u, /* 复古胶片日期印 */
-    WM_STYLE_COUNT       = 5u,
+    WM_NEW_YEAR=5u, WM_XMAS=6u, WM_OVERLAY=7u, WM_STYLE_COUNT=8u,
     WM_STYLE_WHITE_BAR   = WM_STYLE_FUJI_WHITE,
 };
 

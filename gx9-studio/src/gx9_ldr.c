@@ -3721,6 +3721,7 @@ static void gx9_grain_stamp(u8 *req, u32 kind_off, u32 flag_off, u32 var_off)
 void gx9_grain_on_req(u8 *req)
 {
     gx9_sample_live_exif(&g_shot_exif, (const u8 *)0);
+    g_shot_exif.fl_ok=0; /* Only the shot request supplies actual zoom position. */
     sample_grain_exposure();
     gx9_poll_live_accel(0);
     g_shot_orient = g_live_orient;
@@ -3993,7 +3994,7 @@ int gx9_grain_blend_hook(u32 *rq)
         const char *fname = (g_ldr.lut_enabled && g_cur_rec.strength && g_ldr.lut_count > 0u && g_ldr.active_slot < g_ldr.lut_count)
             ? g_lut_meta[g_ldr.active_slot].name : "";
         gx9_live_exif_t shot_ex = g_shot_exif;
-        if (!shot_ex.av_ok && !shot_ex.tv_ok && !shot_ex.iso_ok) {
+        if (g_wm.style!=WM_OVERLAY && !shot_ex.av_ok && !shot_ex.tv_ok && !shot_ex.iso_ok) {
             gx9_sample_live_exif(&shot_ex, (const u8 *)0);
         }
         gx9_wm_cfg_t shot_wm=g_wm;
@@ -5014,7 +5015,8 @@ static int gx9_handle_touch(int tx, int ty, int st, u32 *dirty_out, int *force_c
             g_ui.wm_row = hit.param;
             if (g_ui.wm_row < g_ui.wm_scroll) g_ui.wm_scroll = g_ui.wm_row;
             if (g_ui.wm_row >= g_ui.wm_scroll + 7u) g_ui.wm_scroll = g_ui.wm_row - 6u;
-            if (hit.param == 0u) g_wm.enabled ^= 1u;
+            if(g_wm.style>=WM_NEW_YEAR && hit.param>=2 && hit.param!=4){}
+            else if (hit.param == 0u) g_wm.enabled ^= 1u;
             else {
                 g_wm.enabled = 1u;
                 if (hit.param == 1u) g_wm.style   = (u8)((g_wm.style   + 1u) % WM_STYLE_COUNT);
@@ -6045,7 +6047,8 @@ static int gx9_ldr_step(void)
                 }
                 if (adj != 0 || btn_set) {
                     int step = (adj != 0) ? adj : 1;
-                    if (g_ui.wm_row == 0u) {
+                    if(g_wm.style>=WM_NEW_YEAR && g_ui.wm_row>=2 && g_ui.wm_row!=4){}
+                    else if (g_ui.wm_row == 0u) {
                         g_wm.enabled ^= 1u;
                     } else {
                         g_wm.enabled = 1u; /* adjusting any sub-option auto-enables watermark! */

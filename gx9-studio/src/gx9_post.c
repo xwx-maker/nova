@@ -903,6 +903,7 @@ typedef struct {
     u32 orient;  /* WM_ORIENT_* */
     int vw;      /* virtual upright canvas width  (5184 landscape / 3888 portrait) */
     int vh;      /* virtual upright canvas height (3888 landscape / 5184 portrait) */
+    int thin;
 } wm_cv_t;
 
 static inline void wm_set_px(const wm_cv_t *cv, int vu, int vv, u8 yv, int cb_s, int cr_s, u32 alpha255)
@@ -1016,6 +1017,18 @@ static int wm_measure_aa_tracked(const char *s, int scale_q8, int track_px)
     return tw;
 }
 
+static u32 stamp_sample(const wm_cv_t *cv,const wm_glyph_v2_t *g,const u8 *blob,int x,int y){
+    u32 a=wm_sample_glyph_a(g,blob,x,y);
+    if(!cv->thin || !a)return a;
+    u32 m=a;
+    for(int i=-1;i<=1;i+=2){
+        u32 v=wm_sample_glyph_a(g,blob,x+i,y);
+        if(v<m)m=v;
+        v=wm_sample_glyph_a(g,blob,x,y+i);
+        if(v<m)m=v;
+    }
+    return (a*3+m*5)/8;
+}
 static void wm_draw_aa_tracked(const wm_cv_t *cv, int x0, int y0, int scale_q8, int track_px,
                                const char *s, u8 yv, int cb_s, int cr_s, u32 alpha255, int shadow)
 {
@@ -1045,7 +1058,7 @@ static void wm_draw_aa_tracked(const wm_cv_t *cv, int x0, int y0, int scale_q8, 
             int dh  = ((int)g.h * scale_q8 + 255) >> 8;
             int v0 = dy0, v1 = dy0 + dh;
             if (cv->orient == WM_ORIENT_LANDSCAPE) {
-                if (v0 < (int)cv->band_y) v0 = (int)cv->band_y;
+                int low=(int)cv->band_y-((cv->thin && shadow)?sh_off:0); if(v0<low)v0=low;
                 if (v1 > (int)(cv->band_y + cv->h)) v1 = (int)(cv->band_y + cv->h);
             }
             for (int vv = v0; vv < v1; vv++) {
@@ -1055,10 +1068,10 @@ static void wm_draw_aa_tracked(const wm_cv_t *cv, int x0, int y0, int scale_q8, 
                     int uu = dx0 + px;
                     int sx_q8 = px * inv_s_q8;
                     int sx0 = sx_q8 >> 8, fx = sx_q8 & 255;
-                    u32 a00 = wm_sample_glyph_a(&g, blob, sx0,     sy0);
-                    u32 a10 = wm_sample_glyph_a(&g, blob, sx0 + 1, sy0);
-                    u32 a01 = wm_sample_glyph_a(&g, blob, sx0,     sy0 + 1);
-                    u32 a11 = wm_sample_glyph_a(&g, blob, sx0 + 1, sy0 + 1);
+                    u32 a00 = stamp_sample(cv,&g, blob, sx0,     sy0);
+                    u32 a10 = stamp_sample(cv,&g, blob, sx0 + 1, sy0);
+                    u32 a01 = stamp_sample(cv,&g, blob, sx0,     sy0 + 1);
+                    u32 a11 = stamp_sample(cv,&g, blob, sx0 + 1, sy0 + 1);
                     u32 top = (a00 * (256u - (u32)fx) + a10 * (u32)fx) >> 8;
                     u32 bot = (a01 * (256u - (u32)fx) + a11 * (u32)fx) >> 8;
                     u32 a   = (top * (256u - (u32)fy) + bot * (u32)fy) >> 8;
@@ -1070,7 +1083,7 @@ static void wm_draw_aa_tracked(const wm_cv_t *cv, int x0, int y0, int scale_q8, 
                     }
                     u32 fa = (a * alpha255) / 255u;
                     if (shadow) {
-                        wm_set_px(cv, uu + sh_off, vv + sh_off, 16u, 0, 0, (fa * 150u) / 255u);
+                        wm_set_px(cv, uu + sh_off, vv + sh_off, 16u, 0, 0, (fa * (cv->thin?51u:150u)) / 255u);
                     }
                     wm_set_px(cv, uu, vv, yv, cb_s, cr_s, fa);
                 }
@@ -1194,6 +1207,7 @@ static void wm_draw_m43_emblem(const wm_cv_t *cv, int cx, int y0, int eh, u8 yv)
     }
 }
 
+#include "gx9_stamp.h"
 void gx9_post_apply_watermark_orient(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 stride,
                                      u32 band_y, u32 full_h,
                                      const gx9_wm_cfg_t *wm,
@@ -1206,6 +1220,7 @@ void gx9_post_apply_watermark_orient(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 
     if (!dy || !wm || !wm->enabled || w < 160u || full_h < 120u) return;
 
     wm_cv_t cv;
+    cv.thin = wm->style==WM_OVERLAY;
     cv.dy     = dy;
     cv.dc     = dc;
     cv.fmt    = fmt;
@@ -1223,9 +1238,10 @@ void gx9_post_apply_watermark_orient(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 
         cv.vh = (int)full_h;
     }
 
+    if(wm->style>=WM_NEW_YEAR && wm->style<WM_STYLE_COUNT){stamp_draw(&cv,wm,live_exif);return;}
     /* Typography scales cleanly off shorter dimension; v11.0 bumps ALL 3 presets +1 full size! */
     int ref_w = (cv.vw < cv.vh) ? ((cv.vw * 4) / 3) : cv.vw;
-    u32 size_mul = (wm->size == WM_SIZE_LARGE) ? 148u : ((wm->size == WM_SIZE_SMALL) ? 106u : 126u);
+    u32 size_mul = (wm->size == WM_SIZE_LARGE) ? 174u : ((wm->size == WM_SIZE_SMALL) ? 126u : 148u);
     int scale = (int)(((u32)ref_w * size_mul) / 44000u);
     if (scale < 1) scale = 1;
     int text_h = 7 * scale;
@@ -1472,6 +1488,12 @@ void gx9_post_apply_watermark_orient(u8 *dy, u8 *dc, u32 fmt, u32 w, u32 h, u32 
     int c_h   = ((int)aa_lh * c_sq8 + 128) >> 8;
     int c_trk = (c_h / 10) > 1 ? (c_h / 10) : 1;
     int tw = use_aa ? wm_measure_aa_tracked(line, c_sq8, c_trk) : (post_str_len(line) * 6 * scale);
+    while(use_aa && tw>cv.vw-2*margin_x && c_sq8>64){
+        c_sq8-=4;
+        if(c_sq8<64)c_sq8=64;
+        c_trk=c_sq8/70;
+        tw=wm_measure_aa_tracked(line,c_sq8,c_trk);
+    }
     int tx;
     if (wm->pos == WM_POS_BL)          tx = margin_x;
     else if (wm->pos == WM_POS_CENTER) tx = (cv.vw - tw) / 2;

@@ -58,8 +58,8 @@ static const char * const g_grain_cn[GX9_GRAIN_COUNT] = { "关闭", "细 · 弱"
 static const char * const g_grain_en[GX9_GRAIN_COUNT] = { "Off", "Fine Lo", "Fine Mid", "Fine Hi", "Coarse Lo", "Coarse Mid", "Coarse Hi" };
 static const char * const g_tone_cn[GX9_TONE_PRESET_COUNT] = { "原厂", "电影 S", "深沉", "哑光", "黑白", "暗影", "鲜艳", "V-Log" };
 static const char * const g_tone_en[GX9_TONE_PRESET_COUNT] = { "Stock", "Film S", "Deep", "Matte", "Mono", "Shadow", "Vivid", "V-Log" };
-static const char * const g_wm_style_cn[WM_STYLE_COUNT] = { "极简白框", "居中白框", "暗黑极简", "极简角标", "复古日期" };
-static const char * const g_wm_style_en[WM_STYLE_COUNT] = { "Slim White", "Center Frame", "Dark Frame", "Corner", "Film Date" };
+static const char * const g_wm_style_cn[WM_STYLE_COUNT] = { "极简白框", "居中白框", "暗黑极简", "极简角标", "复古日期","新年","圣诞","Lumix叠加" };
+static const char * const g_wm_style_en[WM_STYLE_COUNT] = { "Slim White", "Center Frame", "Dark Frame", "Corner", "Film Date","New Year","Christmas","Lumix Overlay" };
 static const char * const g_wm_pos_cn[WM_POS_COUNT] = { "右下角", "左下角", "底部居中" };
 static const char * const g_wm_pos_en[WM_POS_COUNT] = { "Bottom R", "Bottom L", "Center" };
 static const char * const g_wm_content_cn[WM_CONTENT_COUNT] = { "机身 + 胶卷", "仅 GX9", "NOVA + 胶卷", "仅胶卷" };
@@ -2587,7 +2587,17 @@ static void render_page_watermark(cv_t *cv, const gx9_ui_state_t *st)
     int has_exif = gx9_wm_format_exif(&st->wm, &st->live_exif, exif_s, sizeof(exif_s));
 
     if (st->wm.enabled) {
-        if (is_hassy) {
+        if(st->wm.style>=WM_NEW_YEAR){
+            u8 mask[356];
+            int start=cv->ry-iy;
+            if(start<ih-122)start=ih-122;
+            for(int j=start;j<ih && j+iy<cv->ry+cv->rh;j++){
+                for(int x=0;x<356;x++)mask[x]=0;
+                gx9_post_apply_watermark_orient(mask,0,0,356,1,356,j,ih,&st->wm,0,"","",&st->live_exif,0);
+                for(int x=0;x<356;x++)if(mask[x])
+                    fill_rect(cv,ix+x,iy+j,1,1,st->wm.style==WM_OVERLAY?RGBA(255,255,255,mask[x]):RGBA(255,232,176,mask[x]));
+            }
+        }else         if (is_hassy) {
             /* Miniature M43 Crest + Hasselblad Centered Architectural Layout! */
             int by = fy0 + fh0 - bh;
             int cx = fx0 + fw0 / 2;
@@ -2680,6 +2690,10 @@ static void render_page_watermark(cv_t *cv, const gx9_ui_state_t *st)
         int ty_c = y + (rh - font_lh(f_md)) / 2;
         draw_text(cv, f_md, rx + 16, ty_c, (row==2&&st->wm.style==WM_STYLE_HASSY_WHITE)?L(st,"水印图标","Logo"):L(st, wm_cn[row], wm_en[row]), C_TXT);
 
+        if(st->wm.style>=WM_NEW_YEAR && row>=2 && row!=4){
+            draw_text_right(cv,f_md,rx+rw-16,ty_c,row==2?L(st,"底部居中","Bottom center"):row==3&&st->wm.style==WM_OVERLAY?"EXIF":"—",C_TXT_DIM);
+            continue;
+        }
         if (row == 0u) {
             draw_toggle(cv, rx + rw - (big ? 70 : 66), y + (rh - (big ? 28 : 26)) / 2,
                         st->wm.enabled ? 1 : 0, cv->accent, big);
